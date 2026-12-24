@@ -1,0 +1,950 @@
+// The page: home, lobby and table. It draws whatever state the server sends and sends back moves.
+import { geoOf, RES, COST, LIMIT, spots, canRob, canAfford, rate, total, has, pips, count, waiting } from "../game/engine.js";
+import { PLACES, CAMPUS } from "../game/places.js";
+import { sizeFor } from "../game/board.js";
+import { RESOURCE, PIECE, CARDS, HONOR, AWARD, SEAT, SHOUTS, ICONS } from "../game/theme.js";
+import { PHOTOS } from "../game/photos.js";
+import { connect, newRoom } from "./net.js";
+import { Board, aerialCrop, preview, loadPhotos, pieceArt } from "./board.js";
+import { $, h, paint, ico, icon, dialog, plural } from "./ui.js";
+import * as sound from "./sound.js";
+
+const { Kit } = window;
+Object.assign(Kit.ICONS, ICONS);
+
+const app = $("#app");
+const store = {
+  get name() { return localStorage.getItem("westwood.name") || ""; },
+  set name(v) { localStorage.setItem("westwood.name", v); },
+  opt: (k, d) => JSON.parse(localStorage.getItem("westwood." + k) ?? JSON.stringify(d)),
+  setOpt: (k, v) => localStorage.setItem("westwood." + k, JSON.stringify(v)),
+};
+const show = { names: store.opt("names", true), cards: store.opt("cards", true), clap: store.opt("clap", true), confirm: store.opt("confirm", true), tips: store.opt("tips", true) };
+
+let S = null;        // latest state from the server
+let net = null;      // connection
+let board = null, ui = null, lob = null; // the table and the lobby, whichever is on screen
+let mode = null;     // what you're placing: "walk", "dorm", "landmark"
+let draft = null;    // trade being put together
+let sheet = null;    // open dialog, with .kind
+let lastEvent = 0, quick = 0;
+let made = false;   // you just made this room, so it takes your settings
+
+const me = () => S.you;
+const G = () => S.game;
+const myTurn = () => G() && G().turn === me() && me() >= 0;
+const canBuild = () => myTurn() ? G().phase === "main" : G().phase === "passing" && G().passing.seat === me();
+const act = (type, more) => net.act(type, more);
+const photo = (id) => (PHOTOS[id] ? `img/loc/${id}.webp` : null);
+const seatColor = (i) => SEAT[S.seats[i].color];
+const resIcon = (r, cls = "") => h("span.res", { class: `${r} ${cls}`, html: icon(RESOURCE[r].icon), "data-tip": RESOURCE[r].name });
+const cardsRow = (cards) => h("span.cardsrow", {}, RES.filter((r) => cards[r]).map((r) => h("span.rescount", {}, cards[r] > 1 ? `${cards[r]}` : null, resIcon(r))));
+const who = (i) => h("b.who", { style: { "--c": seatColor(i).color } }, i === me() ? "You" : S.seats[i].name);
+const avatar = (i) => h("span.avatar", { style: { "--c": seatColor(i).color, "--ink": seatColor(i).ink } }, S.seats[i].bot || S.seats[i].away ? ico("bot") : S.seats[i].name[0].toUpperCase());
+
+/* ---------- the menu in the top left corner of every screen ---------- */
+
+const gear = h("button.icon-btn", { title: "Settings", html: icon("gear") });
+const LEVELS = [{ value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }];
+const skill = new Kit.Segmented(h("div"), { options: LEVELS, value: store.opt("bots", "medium"), label: "Bot skill", onChange: (v) => setSkill(v) });
+function setSkill(v) { // remembered for your next rooms, and changes this one if you are its host
+  store.setOpt("bots", v);
+  skill.set(v);
+  if (S?.seats[me()]?.host) net.send({ t: "opts", opts: { bots: v } });
+}
+const setting = (k, then) => ({ value: show[k], onChange: (v) => { store.setOpt(k, (show[k] = v)); then?.(v); } });
+Kit.settings({
+  button: gear,
+  groups: [{ title: "Table", rows: [
+    { icon: "check", label: "Confirm builds", text: true, toggle: setting("confirm", () => board?.unpick()) },
+    { icon: "info", label: "Tips", text: true, toggle: setting("tips", (v) => { if (v) store.setOpt("tipsSeen", []); if (ui) drawTip(); }) },
+    { icon: "map", label: "Place names", text: true, toggle: setting("names", () => looks()) },
+    { icon: "camera", label: "Photo cards", text: true, toggle: setting("cards", (v) => { if (!v && ui) placeCard(-1); }) },
+    { icon: "clap", label: "8-Clap sound", text: true, toggle: setting("clap") },
+    { icon: "bot", label: "Bot skill", text: true, el: skill.el },
+  ] }],
+  look: true, sound: true,
+});
+const looks = () => document.documentElement.toggleAttribute("data-nonames", !show.names);
+looks();
+
+const inviteLink = () => `${location.origin}${location.pathname}#${S.code}`;
+async function copyInvite(btn) {
+  const url = inviteLink();
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) { navigator.share({ title: "Westwood", text: `Join my game: ${S.code}`, url }).catch(() => {}); return; }
+  try { await navigator.clipboard.writeText(url); Kit.toast("Invite link copied", "good"); } catch { Kit.toast(url, "info"); }
+}
+function fullscreen() {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  const no = () => Kit.toast("Full screen isn't available here. Open the game in its own browser tab.", "info");
+  const slow = setTimeout(no, 1200); // some built-in browsers never answer at all
+  document.documentElement.requestFullscreen().catch(no).finally(() => clearTimeout(slow));
+}
+const fullButton = () => {
+  const on = !!document.fullscreenElement;
+  return h("button.icon-btn.full", { title: on ? "Leave full screen (F)" : "Full screen (F)", "aria-label": on ? "Leave full screen" : "Full screen", onclick: fullscreen, html: icon(on ? "shrink" : "fullscreen") });
+};
+document.addEventListener("fullscreenchange", () => { // the button shows which way it goes
+  const old = $(".rail .full");
+  if (!old) return;
+  const now = fullButton();
+  now.dataset.tipSide = "right";
+  old.replaceWith(now);
+  Kit.init(now.parentElement);
+});
+
+function rail(where) {
+  const b = (name, title, onclick, more) => h("button.icon-btn", { title, onclick, html: icon(name), ...more });
+  const el = h("nav.rail", { "aria-label": "Menu" }, gear,
+    b("rulebook", "How to play (?)", rules),
+    document.fullscreenEnabled && fullButton(),
+    where === "table" && [b("center", "Center the board (C)", () => board.fit()), b("link", `Copy invite link\nRoom\t${S.code}`, (e) => copyInvite(e.currentTarget))],
+    h("button.icon-btn", { "data-theme-toggle": true, "data-key": "D" }),
+    where !== "home" && h("a.icon-btn", { href: "/", title: "Leave\nThe invite link brings you back to your seat", html: icon("door") }),
+    where === "table" && b("chat", "Log and chat", () => { if (ui.side.classList.toggle("open")) for (const f of ui.side.querySelectorAll(".feed")) f.scrollTop = f.scrollHeight; }, { class: "only-small" }));
+  for (const x of el.children) x.dataset.tipSide = "right";
+  return el;
+}
+
+function mount(cls, ...kids) {
+  sheet?.close();
+  app.replaceChildren(h("div.screen", { class: cls }, ...kids));
+  Kit.hydrateIcons?.();
+  Kit.init(document.body); // wires the kit's toggles, tooltips and segmented controls now that they are on the page
+}
+
+/* ---------- home ---------- */
+
+function home(note) {
+  net?.close(); net = null; S = null; board = null; ui = null; lob = null;
+  const code = location.hash.slice(1).toUpperCase();
+  const name = h("input.input", { id: "name", maxlength: 16, placeholder: "Your name", value: store.name, autocomplete: "nickname", "aria-label": "Your name" });
+  const room = h("input.input.code", { id: "code", maxlength: 11, placeholder: "ROYCE123", value: code, autocapitalize: "characters", autocomplete: "off", spellcheck: "false", "aria-label": "Room code" });
+  const ready = () => {
+    const n = name.value.trim();
+    if (!n) { name.focus(); Kit.replay(name, "shake"); Kit.toast("Add your name first", "info"); return false; }
+    store.name = n;
+    return true;
+  };
+  const make = async (btn, bots) => {
+    if (!ready()) return;
+    Kit.busy(btn, true);
+    try { quick = bots; made = true; enter(await newRoom()); } catch (e) { Kit.toast(e.message || "Couldn't reach the server", "bad"); Kit.busy(btn, false); }
+  };
+  const join = () => {
+    if (!ready()) return;
+    const c = room.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!/^[A-Z]{4,8}\d{3}$/.test(c)) { room.focus(); Kit.replay(room, "shake"); Kit.toast("Codes look like ROYCE123", "info"); return; }
+    enter(c);
+  };
+  room.addEventListener("keydown", (e) => e.key === "Enter" && join());
+  name.addEventListener("keydown", (e) => e.key === "Enter" && code && join());
+  mount("home", rail("home"),
+    h("main.home-main", {},
+      h("div.home-title", {}, h("h1", {}, "Westwood"), h("p", {}, "Settle the campus. Trade swipes for coffee. Blame the Trojan.")),
+      h("section.home-card.panel", {},
+        name,
+        h("div.home-join", {}, room, h("button.btn" + (code ? ".primary" : ""), { onclick: join }, ico("door"), "Join")),
+        h("div.home-or", {}, h("span", {}, "or start one")),
+        h("div.home-new", {},
+          h("button.btn" + (code ? "" : ".primary"), { onclick: (e) => make(e.currentTarget, 0) }, ico("plus"), "New room"),
+          h("button.btn", { onclick: (e) => make(e.currentTarget, 3) }, ico("bot"), "Play 3 bots")))),
+    h("footer.home-foot", {}, h("button.link", { onclick: credits }, ico("camera"), "Photo credits"), h("span", {}, "A fan project for friends. Not affiliated with UCLA or Catan.")));
+  (store.name ? (code ? room : name) : name).focus();
+  if (note) Kit.toast(note, "warn");
+  loadPhotos();
+}
+
+function enter(code) {
+  history.replaceState(null, "", location.pathname + location.search + "#" + code);
+  net?.close();
+  S = null; lob = null; lastEvent = 0;
+  net = connect(code, store.name || "Bruin", {
+    onState: receive,
+    onError: (m) => { Kit.toast(m, "warn"); Kit.play("limit"); if (ui) setSpots(); }, // offer the spots again after a refused move
+    onStatus: (on) => document.documentElement.toggleAttribute("data-offline", !on),
+    onGone: () => { history.replaceState(null, "", location.pathname + location.search); home("That room doesn't exist or has expired."); },
+  });
+}
+
+/* ---------- state arrives ---------- */
+
+function receive(next) {
+  const was = S;
+  S = next;
+  S.at = performance.now();
+  if (made && S.seats[me()]?.host) { made = false; if (S.opts.bots !== store.opt("bots", "medium")) setSkill(store.opt("bots", "medium")); }
+  if (quick && me() >= 0 && !G() && S.seats[me()].host) {
+    const n = quick; quick = 0;
+    for (let i = 0; i < n; i++) net.send({ t: "bot" });
+    net.send({ t: "start" });
+    return;
+  }
+  if (!G()) { board = null; ui = null; lobby(); return; }
+  const fresh = !ui || (was?.game && G().eventId < was.game.eventId);
+  if (fresh) table();
+  if (fresh && was) sound.fx("start"); // not when a refresh drops you back into a game
+  else if (was?.game) cues(was.game);
+  update();
+}
+
+// Sounds for changes the game log has no line for: answers to your offer, and your turn to place in the opening.
+function cues(old) {
+  const g = G(), mine = (x) => x.offers.find((o) => o.from === me()), a = mine(old), b = mine(g);
+  if (b) {
+    const had = a?.id === b.id ? a.to : {}, now = Object.entries(b.to), fresh = now.filter(([i, v]) => v !== "wait" && v !== had[i]).map(([, v]) => v); // bots answer along with the offer itself
+    if (fresh.includes("yes")) sound.fx("yes");
+    else if (fresh.length && now.every(([, v]) => v === "no")) sound.fx("no"); // once, when nobody is left
+  }
+  const up = (x) => x.phase === "setup" && x.turn === me() && x.setup.step === "dorm";
+  if (up(g) && !up(old)) sound.fx("turn");
+}
+
+/* ---------- chat, in the lobby and at the table ---------- */
+
+function chatPanel(folds) {
+  const feed = h("div.feed", { role: "log", "aria-live": "polite", "aria-label": "Chat" });
+  const box = h("input.input", { maxlength: 200, "aria-label": "Message", onkeydown: (e) => { if (e.key === "Enter") say(); } });
+  const say = (text = box.value) => { if (text.trim() && net.send({ t: "chat", text })) box.value = ""; };
+  const shouts = h("div.shouts", { hidden: true }, SHOUTS.map((x) => h("button.chip", { onclick: () => { say(x); shouts.hidden = true; } }, x)));
+  const unread = h("b.unread", { hidden: true });
+  const head = folds ? h("button.chat-head", { onclick: () => { fold(!chat.open); store.setOpt("chat", chat.open); if (chat.open) box.focus(); } }, "Chat", unread, ico("chevron-up")) : h("h2.chat-head", {}, "Chat");
+  const el = h("section.chat.panel", {}, head, h("div.chat-body", {}, feed, shouts, h("div.say", {},
+    h("button.icon-btn", { title: "Quick shouts", onclick: () => (shouts.hidden = !shouts.hidden), html: icon("megaphone") }), box,
+    h("button.icon-btn", { title: "Send", onclick: () => say(), html: icon("send") }))));
+  let last = 0, missed = 0;
+  const fold = (open) => { chat.open = open; el.classList.toggle("shut", !open); if (folds) head.setAttribute("aria-expanded", open); if (open) { missed = 0; unread.hidden = true; feed.scrollTop = feed.scrollHeight; } };
+  const chat = {
+    el, open: true,
+    pour() { // add what is new, and hand it back so the table can react to it
+      const first = !last, fresh = S.chat.filter((c) => c.id > last && S.seats[c.seat]);
+      for (const c of fresh) feed.append(h("div.log.chat-line", {}, avatar(c.seat), h("span", {}, who(c.seat), " ", c.text)));
+      if (S.chat.length) last = S.chat.at(-1).id; else last ||= -1;
+      while (feed.childElementCount > 100) feed.firstChild.remove();
+      if (fresh.length) feed.scrollTop = feed.scrollHeight;
+      if (!chat.open && !first && fresh.length) { unread.textContent = missed += fresh.length; unread.hidden = false; }
+      box.disabled = me() < 0;
+      box.placeholder = me() < 0 ? "Take a seat to chat" : "Send a message";
+      return first ? [] : fresh;
+    },
+  };
+  fold(folds ? store.opt("chat", S.seats.filter((x) => !x.bot).length > 1) : true);
+  return chat;
+}
+
+/* ---------- lobby ---------- */
+
+const HEXES = { S: 19, M: 30, L: 44 };
+
+function lobby() {
+  if (!lob) {
+    sound.load();
+    lob = { seats: h("section.panel.lobby-seats"), room: h("section.panel.lobby-room"), chat: chatPanel(), maps: {} };
+    mount("lobby", rail("lobby"), h("main.lobby-main", {}, lob.seats, lob.room, lob.chat.el));
+  }
+  if (lob.chat.pour().some((c) => c.seat !== me())) sound.fx("chat");
+  const people = S.seats.filter((s) => !s.bot && s.on).length;
+  if (people > lob.people) sound.fx("offer"); // someone knocks and comes in
+  lob.people = people;
+  const typing = document.activeElement?.classList.contains("seat-name") && document.activeElement;
+  if (!typing) lobbySeats(); // don't pull the box out from under someone changing their name
+  else typing.addEventListener("blur", () => lob && lobbySeats(), { once: true });
+  lobbyRoom();
+}
+
+function redraw(el, ...kids) { // swap an area's contents without losing keyboard focus
+  const at = el.contains(document.activeElement) && document.activeElement.dataset.k;
+  el.replaceChildren(...kids);
+  Kit.init(el);
+  if (at) el.querySelector(`[data-k="${at}"]`)?.focus({ preventScroll: true });
+}
+
+function lobbySeats() {
+  const host = S.seats[me()]?.host, n = S.seats.length;
+  const seat = (s, i) => {
+    const c = SEAT[s.color], mine = i === me();
+    return h("li.seat", { class: s.on ? "" : "off" },
+      h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, title: mine ? "Change color" : c.name, disabled: !mine, "data-k": mine && "color", onclick: (e) => colors(e.currentTarget) }, s.bot ? ico("bot") : s.name[0].toUpperCase()),
+      mine ? h("input.seat-name", { value: s.name, maxlength: 16, "aria-label": "Your name", onchange: (e) => { store.name = e.target.value.trim() || store.name; net.send({ t: "me", name: e.target.value }); } })
+        : h("span.seat-name", {}, s.name),
+      s.host && h("span.seat-tag", { "data-tip": "Host" }, ico("crown")),
+      host && !mine && h("button.icon-btn.sm", { title: `Remove ${s.name}`, onclick: () => net.send({ t: "kick", id: s.id }), html: icon("x") }));
+  };
+  const empty = Array.from({ length: 8 - n }, (_, k) => h("li.seat.empty", {},
+    host ? h("button.btn", { "data-k": `bot${k}`, onclick: () => net.send({ t: "bot" }) }, ico("bot"), "Add bot") : "Open seat"));
+  redraw(lob.seats, h("h2", {}, "Players ", h("span.muted", {}, `${n}/8`)), h("ul.seats", {}, S.seats.map(seat), empty),
+    ...(me() < 0 ? [h("p.muted", {}, "All seats are taken. You'll be watching.")] : []));
+}
+
+function lobbyRoom() {
+  const host = S.seats[me()]?.host, o = S.opts, n = S.seats.length, size = sizeFor(Math.max(2, n));
+  const set = (opts) => net.send({ t: "opts", opts });
+  const pic = (places) => h("div.map-pic", {}, preview(size, places));
+  const maps = (lob.maps[size] ??= { campus: pic(CAMPUS[size]), shuffle: pic(CAMPUS[size].map((_, i, all) => all[(i * 7 + 3) % all.length])) });
+  const tile = (k, on, label, tip, art, fn) => h("button.tile", { class: k, "data-k": k, "aria-pressed": String(on), disabled: !host, "data-tip": tip, onclick: fn }, art, h("span", {}, label));
+  const seg = (name, options, value, fn) => {
+    const el = h("div.seg", { "aria-label": name });
+    new Kit.Segmented(el, { options, value: String(value), onChange: fn });
+    if (!host) el.inert = true;
+    return el;
+  };
+  const step = (by, title, off) => h("button.icon-btn.sm", { title, "data-k": title, disabled: !host || off, onclick: () => set({ points: o.points + by }), html: icon(by > 0 ? "plus" : "minus") });
+  const row = (i, label, tip, ctl) => h("div.opt", {}, h("span.opt-label", { "data-tip": tip }, ico(i), label), ctl);
+  redraw(lob.room,
+    h("h2", {}, "Room ", h("strong", {}, S.code)),
+    h("div.invite", {}, h("input.input", { readonly: true, "data-k": "link", value: inviteLink(), "aria-label": "Invite link", onfocus: (e) => e.target.select() }),
+      h("button.btn.primary", { "data-k": "copy", onclick: (e) => copyInvite(e.currentTarget) }, ico("copy"), "Copy")),
+    h("div.lobby-opts", {},
+      h("h3", {}, "Map", h("small.muted", {}, `${HEXES[size]} hexes for ${n < 5 ? "2 to 4" : n < 7 ? "5 or 6" : "7 or 8"}`)),
+      h("div.tiles", {},
+        tile("campus", o.map === "campus", "Campus", "Every place where it really is", maps.campus, () => set({ map: "campus" })),
+        tile("shuffle", o.map === "shuffle", "Shuffled", "Places dealt out at random", maps.shuffle, () => set({ map: "shuffle" }))),
+      h("h3", {}, "Rules"),
+      h("div.tiles", {},
+        tile("clap", !!o.clap, "8-Clap", "Roll an 8 and you take a bonus Spirit", ico("clap"), () => set({ clap: !o.clap })),
+        tile("friendly", !!o.friendly, "Friendly Trojan", "The Trojan can't hit anyone still on 2 points", ico("helmet"), () => set({ friendly: !o.friendly })),
+        n >= 5 && tile("passing", !!o.passing, "Passing period", "Ask to build at the end of someone else's turn", ico("hand"), () => set({ passing: !o.passing }))),
+      S.seats.some((s) => s.bot) && row("bot", "Bot skill", "The host can change this during the game too, in Settings", seg("Bot skill", LEVELS, o.bots || "medium", setSkill)),
+      row("trophy", "Points to graduate", "First to this many on their own turn wins", h("div.stepper", {}, step(-1, "Fewer", o.points <= 6), h("b", {}, o.points), step(1, "More", o.points >= 14))),
+      row("clock", "Turn timer", "When it runs out, the turn ends by itself", seg("Timer", [{ value: "0", label: "Off" }, { value: "45", label: "45s" }, { value: "90", label: "90s" }, { value: "150", label: "150s" }], o.timer, (v) => set({ timer: Number(v) })))),
+    h("footer.lobby-start", {}, host
+      ? h("button.btn.primary.big", { "data-k": "start", disabled: n < 2, onclick: () => net.send({ t: "start" }) }, ico("play"), n < 2 ? "Add a bot or a friend" : "Start game")
+      : h("p.muted.wait", {}, `Waiting for ${S.seats.find((s) => s.host)?.name || "the host"} to start`)));
+}
+
+function colors(at) {
+  const pop = h("div.seat-colors.panel", {}, SEAT.map((c, i) => {
+    const taken = S.seats.find((s) => s.color === i && !s.bot);
+    return h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, title: taken ? `${c.name}: ${taken.name}` : c.name, disabled: !!taken, onclick: () => { pop.remove(); net.send({ t: "me", color: i }); } });
+  }));
+  const r = at.getBoundingClientRect();
+  Object.assign(pop.style, { left: r.left + "px", top: r.bottom + 6 + "px" });
+  document.body.append(pop);
+  setTimeout(() => document.addEventListener("pointerdown", (e) => { if (!pop.contains(e.target)) pop.remove(); }, { once: true }), 0);
+}
+
+/* ---------- the table ---------- */
+
+function table() {
+  mode = null; draft = null; lastEvent = 0; lob = null;
+  sound.load();
+  ui = {
+    at: {},
+    stage: h("div.stage"), offers: h("div.offers"), place: h("div.placecard.panel", { hidden: true }),
+    feed: h("div.feed", { role: "log", "aria-live": "polite", "aria-label": "Game log" }), chat: chatPanel(true), bank: h("div.bank.panel"), players: h("ul.players"),
+    tip: h("div.lesson.panel", { hidden: true }), trade: h("div.trade"), dice: h("button.dice", { onclick: () => act("roll") }), status: h("div.status.panel"), timer: h("div.timer.panel", { "data-tip": "Time left" }),
+    hand: h("div.hand.panel"), actions: h("div.actions"),
+  };
+  ui.side = h("aside.side", {}, h("section.history.panel", {}, ui.feed), ui.chat.el, ui.bank, ui.players);
+  mount("table", ui.stage, rail("table"), ui.offers, ui.place, ui.side,
+    h("footer.dock", {},
+      ui.top = h("div.dock-top", {}, h("div.dock-left", {}, ui.tip, ui.trade), h("div.dock-right", {}, ui.dice, h("div.status-row", {}, ui.status, ui.timer))),
+      h("div.dock-row", {}, ui.hand, ui.actions)));
+  board = new Board(ui.stage, {
+    onSpot, confirm: () => show.confirm, onPick: () => drawStatus(),
+    onHex: (i, el, hover) => { // hovering waits a moment, so crossing the board doesn't flash a card for every hex
+      clearTimeout(ui.placeOn);
+      if (!hover) return placeCard(i);
+      if (show.cards && !ui.stage.classList.contains("choosing")) ui.placeOn = setTimeout(() => placeCard(i, true), ui.place.hidden ? 450 : 80);
+    },
+  });
+}
+
+function layout() { // keep the board clear of the panels
+  const high = (el) => el?.offsetHeight || 0, small = narrow(), dock = high($(".dock-row")) + high($(".dock-right .status-row"));
+  document.documentElement.style.setProperty("--players-h", high(ui.players) + "px");
+  document.documentElement.style.setProperty("--dock-h", dock + 28 + "px");
+  const pad = small ? { top: 62 + high(ui.players), right: 4, bottom: dock + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: dock + 22, left: 56 };
+  if (JSON.stringify(pad) !== JSON.stringify(board.pad)) { board.pad = pad; if (!board.moved) board.fit(false); }
+}
+
+async function update() {
+  const g = G(), b = board;
+  if (mode && !canBuild()) mode = null;
+  if (ui.phase !== g.phase) { ui.phase = g.phase; ui.phaseAt = performance.now(); } // Roll becomes End turn, so a double click mustn't end it
+  if (draft && (g.phase !== "main" || me() < 0)) draft = null;
+  if (draft) fitDraft();
+  drawPlayers(); drawBank(); drawStatus(); drawDice(); drawOffers(); drawHand(); drawActions(); drawTrade(); drawTip();
+  layout();
+  await b.setup(g);
+  if (b !== board) return;
+  b.update(g);
+  setSpots();
+  events();
+  dialogs();
+}
+
+/* ---------- players ---------- */
+
+const mini = (cls, name, n, tip) => h("span.mini", { class: cls, "data-tip": tip }, ico(name), h("b", {}, n));
+
+function drawPlayers() {
+  const g = G(), wait = waiting(g), n = g.players.length;
+  const order = me() < 0 ? g.players.map((_, i) => i) : g.players.map((_, k) => (me() + 1 + k) % n); // turn order, you at the bottom
+  ui.players.classList.toggle("tight", n > 4);
+  paint(ui.players, ...order.map((i) => {
+    const p = g.players[i], s = S.seats[i], c = seatColor(i);
+    const stat = (name, v, tip, on) => h("span.stat", { class: on ? "on" : v ? "" : "zero", "data-tip": tip }, ico(name), v);
+    const rob = g.phase === "steal" && myTurn() && g.victims.includes(i);
+    return h("li.player.panel", { onclick: rob ? () => act("steal", { from: i }) : null, "data-tip": rob ? `Take a card from ${s.name}` : null, "data-k": `seat${i}`, "data-seat": i, class: `${rob ? "pulse rob" : g.phase !== "over" && g.turn !== i && !wait.includes(i) ? "rest" : ""} ${g.turn === i && g.phase !== "over" ? "turn" : ""} ${wait.includes(i) ? "wait" : ""} ${i === me() ? "me" : ""} ${s.on ? "" : "off"}`, style: { "--c": c.color, "--ink": c.ink } },
+      h("span.pname", { "data-clip": true, title: s.name }, s.name),
+      h("span.face", {}, avatar(i), h("span.points", { "data-tip": i === me() && p.honors?.length ? `${plural(p.points, "point")}, ${p.honors.length} hidden from others` : plural(p.points, "point") }, p.points)),
+      mini(`back ${p.handN > 7 ? "over" : ""}`, "cards", p.handN, `${plural(p.handN, "resource card")}${p.handN > 7 ? "\nOver 7: loses half on a 7" : ""}`),
+      mini("deck", "idcard", p.cardsN, plural(p.cardsN, "BruinCard")),
+      stat("paw", p.joes, `${plural(p.joes, "Joe Bruin")} played${g.den === i ? "\nHolds The Den, 2 points" : ""}`, g.den === i),
+      stat("walk", p.walk, `Longest walk: ${p.walk}${g.longest === i ? "\nLongest Bruin Walk, 2 points" : ""}`, g.longest === i),
+      p.raised && h("span.flag", { "data-tip": "Wants to build in the passing period" }, ico("hand")),
+      s.away && h("span.flag", { "data-tip": "Disconnected, a bot is playing" }, ico("clock")),
+      me() < 0 && s.bot && h("button.btn.sm", { onclick: () => net.send({ t: "claim", id: s.id, name: store.name }) }, "Take seat"));
+  }));
+}
+
+function drawBank() {
+  const g = G(), mine = (r) => (me() < 0 ? "" : `\nYour rate\t${rate(g, me(), r)}:1`);
+  paint(ui.bank, h("span.bank-mark", { "data-tip": "The bank" }, ico("bank")),
+    ...RES.map((r) => mini(r, RESOURCE[r].icon, g.bank[r], `${RESOURCE[r].name}\nIn the bank\t${g.bank[r]}${mine(r)}`)),
+    mini("deck", "idcard", g.deckN, `${plural(g.deckN, "BruinCard")} left`));
+}
+
+/* ---------- what is happening ---------- */
+
+const DOTS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const die = (n) => h("span.die", { "aria-label": n }, Array.from({ length: 9 }, (_, i) => h("i", { class: DOTS[n]?.includes(i + 1) ? "on" : "" })));
+
+function hint() {
+  const g = G(), t = g.turn, mine = t === me(), them = (verb) => [who(t), ` ${verb}`];
+  switch (g.phase) {
+    case "setup": return g.setup.step === "dorm" ? (mine ? "Place a dorm on any corner" : them("is placing a dorm")) : mine ? "Now a walk beside it" : them("is placing a walk");
+    case "roll": return mine ? "Your turn. Roll the dice" : them("is up");
+    case "discard": return ["Trojan raid! Discarding: ", Object.keys(g.discard).map((i, k) => [k ? ", " : "", who(Number(i))])];
+    case "robber": return mine ? "Move the Trojan to any other hex" : them("is moving the Trojan");
+    case "steal": return mine ? "Take a card from" : them("is choosing who to rob");
+    case "passing": return g.passing.seat === me() ? "Passing period. Build, then tap Done" : ["Passing period: ", who(g.passing.seat)];
+    case "over": return [who(g.winner), g.winner === me() ? " graduate!" : " graduates!"];
+    default:
+      if (!mine) return them("is building and trading");
+      if (g.freeWalks) return `BruinBus: place ${plural(g.freeWalks, "free walk")}`;
+      return mode ? { walk: "Pick a side for your walk", dorm: "Pick a corner for your dorm", landmark: "Pick a dorm to turn into a landmark" }[mode] : "Build, trade, or end your turn";
+  }
+}
+
+function drawStatus() {
+  const g = G(), mine = waiting(g).includes(me()), at = g.phase === "over" ? g.winner : g.phase === "passing" ? g.passing.seat : g.turn;
+  const pick = g.phase === "steal" && myTurn() && g.victims.map((i) => h("button.btn.sm.pulse", { onclick: () => act("steal", { from: i }) }, avatar(i), S.seats[i].name, h("span.muted", {}, g.players[i].handN)));
+  ui.status.classList.toggle("mine", mine);
+  ui.status.classList.toggle("call", mine && (g.phase !== "main" || !!g.freeWalks || !!mode)); // it grows and shrinks while the game can't go on without you
+  paint(ui.status, avatar(at),
+    h("span.hint", {}, board?.picked != null ? "Tap the button to confirm" : hint()), ...(pick || []),
+    ...(g.freeWalks && myTurn() ? [h("button.icon-btn.sm", { title: "Skip free walks", onclick: () => act("end"), html: icon("x") })] : []),
+    ...(me() < 0 ? [h("span.chip", {}, ico("eye"), "Watching")] : []));
+  ui.timer.hidden = S.clock == null;
+}
+setInterval(() => { // countdown for the turn timer
+  if (!S?.game || S.clock == null || !ui) return;
+  const left = Math.ceil(Math.max(0, S.clock - (performance.now() - S.at)) / 1000);
+  const text = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  if (ui.timer.textContent !== text) {
+    ui.timer.textContent = text;
+    if (left > 0 && left < 11 && waiting(G()).includes(me())) sound.fx("tick");
+  }
+  ui.timer.classList.toggle("low", left < 11);
+}, 250);
+
+function drawDice() { // they sit by the buttons, and you roll by tapping them
+  const g = G(), ready = myTurn() && g.phase === "roll", d = g.dice || [3, 5];
+  ui.dice.hidden = g.phase === "setup" || (!g.dice && !ready);
+  ui.dice.className = `dice ${ready ? "ready" : g.phase === "roll" ? "old" : ""} ${ui.rolling ? "roll" : ""}`;
+  ui.dice.disabled = !ready;
+  ui.dice.setAttribute("aria-label", ready ? "Roll the dice" : `Rolled ${d[0] + d[1]}`);
+  paint(ui.dice, ...d.map(die), ...(ready ? [] : [h("b", {}, d[0] + d[1])]));
+}
+
+// One short lesson the first time you meet each step. The check puts it away for good.
+const TIPS = {
+  dorm: ["dorm", "Place your first dorm", "It earns a card from each hex it touches when that hex's number is rolled."],
+  walk: ["walk", "Now a walk beside it", "Walks lead to your next dorm, which must be at least 2 walks away from any other."],
+  roll: ["dice", "Roll the dice", "Every hex with that number pays the dorms beside it, on anyone's turn."],
+  main: ["swap", "Trade and build", "Swap with friends or the bank, build what you can pay for, then tap the hourglass."],
+  robber: ["trojan", "Move the Trojan", "Its hex stops paying, and you take a card from someone living beside it."],
+};
+const art = (kind, color) => h("span.art-piece", { html: `<svg viewBox="-30 -30 60 60" aria-hidden="true">${pieceArt[kind](color)}</svg>` });
+
+function drawTip() {
+  const g = G(), seen = store.opt("tipsSeen", []), step = g.phase === "setup" ? g.setup.step : g.phase;
+  const tip = show.tips && myTurn() && !draft && !seen.includes(step) && TIPS[step];
+  ui.tip.hidden = !tip;
+  if (!tip || ui.tipAt === step) { if (!tip) ui.tipAt = null; return; }
+  ui.tipAt = step;
+  const [pic, title, text] = tip;
+  ui.tip.replaceChildren(pieceArt[pic] ? art(pic, seatColor(me()).color) : h("span.art-piece", {}, ico(pic)),
+    h("div", {}, h("b", {}, title), h("p", {}, text)),
+    h("button.build.can.lesson-ok", { title: "Got it", onclick: () => { store.setOpt("tipsSeen", [...new Set([...store.opt("tipsSeen", []), step])]); drawTip(); } }, ico("check")));
+  Kit.init(ui.tip);
+}
+
+// Offers sit at the top right of the board: who is in it, what comes to you, what you give, and square buttons.
+function drawOffers() {
+  const g = G(), folded = (ui.folded ??= new Set());
+  const row = (side, face, arrow, cards) => h("div.trade-row", { class: side }, h("span.trade-who", {}, face, ico(arrow)),
+    RES.filter((r) => cards[r]).map((r) => h("span.hcard", { class: `${r} ${fan(cards[r])}`, "data-tip": RESOURCE[r].name }, ico(RESOURCE[r].icon), h("b", {}, cards[r]))));
+  const btn = (name, on, tip, onclick, { call, ...more } = {}) => h("button.build", { class: `${on ? "can" : ""} ${call ? "pulse" : ""}`, disabled: !on, "data-tip": tip, "aria-label": tip.split("\n")[0], onclick, ...more }, ico(name));
+  paint(ui.offers, ...g.offers.filter((o) => o.to[me()] !== "no").map((o) => {
+    const asked = o.to[me()], mine = o.from === me(), able = asked && has(g.players[me()].hand, o.want), people = Object.keys(o.to).map(Number);
+    const shut = folded.has(o.id), fold = () => { shut ? folded.delete(o.id) : folded.add(o.id); drawOffers(); };
+    return h("div.offer", { "data-k": `offer${o.id}`, role: "group", "aria-label": mine ? "Your offer" : `Offer from ${S.seats[o.from].name}` },
+      h("header.panel", {}, asked ? [avatar(o.from), h("b", {}, S.seats[o.from].name)] : people.map(avatar),
+        h("button.icon-btn.sm", { "data-tip": shut ? "Show" : "Fold", "aria-label": shut ? "Show the offer" : "Fold the offer", onclick: fold, html: icon(shut ? "chevron-down" : "chevron-up") })),
+      !shut && h("div.offer-body.panel", {},
+        asked ? row("want", avatar(o.from), "down", o.give) : row("want", ico("people"), "down", o.want),
+        h("div.offer-foot", {}, asked ? row("give", avatar(me()), "up", o.want) : row("give", avatar(o.from), "up", o.give),
+        h("div.offer-btns", {}, mine
+          ? [people.map((i) => btn({ yes: "check", no: "x", wait: "hourglass" }[o.to[i]], o.to[i] === "yes", `${S.seats[i].name}: ${{ yes: "yes, tap to trade", no: "no", wait: "thinking" }[o.to[i]]}`, () => act("deal", { id: o.id, with: i }), { call: o.to[i] === "yes", "data-k": `to${i}`, style: { "--c": seatColor(i).color } })),
+            btn("pencil", true, "Change it", () => openTrade(o)), btn("x", true, "Withdraw", () => act("cancel", { id: o.id }))]
+          : asked && [o.from === g.turn && btn("pencil", true, "Counter", () => openTrade({ give: o.want, want: o.give })),
+            btn("x", true, "Decline", () => act("answer", { id: o.id, yes: false }), { call: !able }),
+            btn("check", able && asked !== "yes", asked === "yes" ? "You said yes" : able ? "Accept" : "You don't have the cards", () => act("answer", { id: o.id, yes: true }), { call: able && asked === "wait", "aria-pressed": String(asked === "yes") })]))));
+  }));
+}
+
+/* ---------- your hand and buttons ---------- */
+
+const fan = (n) => (n > 1 ? `s${Math.min(n, 4)}` : ""); // several of a kind peek out from behind each other
+
+function drawHand() {
+  const g = G(), p = g.players[me()];
+  if (!p) return paint(ui.hand, h("span.muted", {}, "Take a bot's seat to join in."));
+  const left = (r) => p.hand[r] - (draft?.give[r] || 0); // cards in your offer leave your hand until you take them back
+  for (const el of ui.hand.querySelectorAll("[data-res]")) ui.at[el.dataset.res] = el.getBoundingClientRect(); // where a card was, for when it flies off
+  const old = ui.counts || {}, fits = (g.phase === "main" || g.phase === "roll") && myTurn() && !g.played;
+  const card = (cls, name, n, more) => h("button.hcard", { "data-k": name, class: cls, ...more }, ico(name), n > 1 || (n && more["data-res"]) ? h("b", {}, n) : null);
+  paint(ui.hand,
+    ...RES.filter((r) => p.hand[r]).map((r) => card(`${r} ${p.hand[r] > (old[r] ?? p.hand[r]) ? "gain" : ""} ${left(r) ? fan(left(r)) : "none"}`, RESOURCE[r].icon, left(r), {
+      "data-res": r, disabled: !left(r), "aria-label": `${RESOURCE[r].name}: ${left(r)}`, "data-tip": `${RESOURCE[r].name}\t${p.hand[r]}\nBank rate\t${rate(g, me(), r)}:1`,
+      onclick: () => { if (g.phase === "main") startTrade(r); } })),
+    ...Object.keys(CARDS).filter((c) => p.cards[c]).map((c) => {
+      const old = p.cards[c] - p.fresh[c], ok = fits && old > 0 && (g.phase === "main" || c === "joe");
+      return card(`deck ${ok ? "ok" : "idle"}`, CARDS[c].icon, p.cards[c], { "aria-label": CARDS[c].name, "data-tip": `${CARDS[c].name}\n${CARDS[c].what}${old ? "" : "\nPlayable next turn"}`, onclick: () => cardDialog(c, ok) });
+    }),
+    ...p.honors.map((x) => card("honor", "trophy", 1, { "data-k": x, "aria-label": HONOR[x].name, "data-tip": `${HONOR[x].name}\nWorth 1 point, hidden until the end`, onclick: () => cardDialog(x, false) })));
+  ui.counts = { ...p.hand };
+}
+
+const missing = (cost) => Object.fromEntries(RES.map((r) => [r, Math.max(0, (cost[r] || 0) - G().players[me()].hand[r])]));
+
+// Trade, BruinCard, walk, dorm, landmark, then whatever moves the game along.
+function drawActions() {
+  const g = G(), mine = myTurn();
+  ui.actions.hidden = me() < 0;
+  if (me() < 0) return;
+  const have = count(g, me()), build = canBuild(), color = seatColor(me()).color;
+  const btn = (kind, key) => {
+    const buy = kind === "buy", what = buy ? "card" : kind, cost = COST[what], left = buy ? g.deckN : LIMIT[kind] - have[kind], p = PIECE[what], on = mode === kind;
+    const pay = canAfford(g, me(), what), room = buy || !build || spots[kind](g, me()).length > 0;
+    const why = !left ? "None left" : !room ? "Nowhere to put one yet" : !pay ? "Not enough cards" : "";
+    const short = why === "Not enough cards" && build && g.phase === "main";
+    const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${Object.entries(cost).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build ? `\n${why}` : ""}${short ? "\nTap to trade for the rest" : ""}`;
+    return h("button.build", { "data-kind": kind, class: on || (build && !why && !g.freeWalks) ? "can" : "", "aria-pressed": String(on), "aria-label": p.name, "data-tip": tip, disabled: !build || !!g.freeWalks || (!!why && !short), onclick: () => (short ? openTrade({ want: missing(cost) }) : buy ? act("buy") : setMode(on ? null : kind)) },
+      on ? ico("x") : buy ? ico("idcard") : art(kind, color), !on && h("b.left", {}, left),
+      h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, () => h("i", { class: r })))));
+  };
+  const last = (name, title, type, cls, more) => h("button.build.go", { class: cls, title, "aria-label": title.replace(/ \(.*|\n.*/s, ""), onclick: () => { if (type !== "end" || performance.now() - ui.phaseAt > 500) act(type, more?.send); }, disabled: more?.off, "aria-pressed": more?.on }, ico(name));
+  const raised = !!g.players[me()].raised;
+  const left = { walk: LIMIT.walk - have.walk, dorm: LIMIT.dorm - have.dorm, landmark: LIMIT.landmark - have.landmark };
+  const idle = !draft && !g.freeWalks && !g.offers.some((o) => o.from === me()) && !(g.deckN && canAfford(g, me(), "card")) // nothing left to pay for, so the hourglass asks
+    && !Object.keys(left).some((k) => left[k] && canAfford(g, me(), k) && spots[k](g, me()).length);
+  const main = g.phase === "passing" && g.passing.seat === me() ? last("check", "Done (E)", "end", "can pulse")
+    : mine && g.phase === "roll" ? last("dice", "Roll (R)", "roll", "can pulse")
+    : g.opts.passing && g.players.length >= 5 && !mine && !["setup", "over", "passing"].includes(g.phase) ? last("hand", raised ? "You'll build when this turn ends\nTap to take it back" : "Ask to build when this turn ends", "raise", "can", { send: { on: !raised }, on: String(raised) })
+    : last("hourglass", "End turn (E)", "end", mine && g.phase === "main" ? `can ${idle ? "pulse" : ""}` : "", { off: !(mine && g.phase === "main") });
+  paint(ui.actions,
+    h("button.build.swap", { class: draft || (mine && g.phase === "main" && !g.freeWalks) ? "can" : "", "data-tip": draft ? "Close (Esc)" : "Trade (T)\nWith players or the bank", "aria-label": draft ? "Close trade" : "Trade", disabled: g.phase !== "main" || !!g.freeWalks, onclick: () => { if (!draft) return startTrade(); Kit.play("close"); endTrade(); } }, ico(draft ? "x" : "swap")),
+    btn("buy", "4"), btn("walk", "1"), btn("dorm", "2"), btn("landmark", "3"), main);
+  Kit.init(ui.actions);
+}
+
+function openTrade(d) {
+  if (G().phase !== "main" || G().freeWalks) return;
+  if (mode) setMode(null);
+  draft = { give: { ...d?.give }, want: { ...d?.want } };
+  fitDraft(); redraft(); setSpots(); drawActions(); drawTip();
+  Kit.play("open");
+}
+function startTrade(r) { // tapping a card in your hand starts an offer with it
+  if (!draft) openTrade();
+  if (draft && r) move("give", r, 1);
+}
+const endTrade = () => { draft = null; redraft(); setSpots(); drawActions(); drawTip(); };
+const fitDraft = () => { const { hand } = G().players[me()]; for (const r of RES) if (draft.give[r] > hand[r]) draft.give[r] = hand[r]; };
+
+function setMode(m) {
+  mode = m; draft = null;
+  setSpots(); drawStatus(); drawActions(); drawTrade(); drawTip();
+}
+
+function setSpots() {
+  const g = G(), c = me() >= 0 ? seatColor(me()).color : "#fff";
+  if (me() < 0 || g.phase === "over") return board.spots(null);
+  if (g.phase === "setup" && myTurn()) return board.spots([[g.setup.step, spots[g.setup.step](g, me())]], c);
+  if (g.phase === "robber" && myTurn()) return board.spots([["hex", g.hexes.map((_, i) => i).filter((i) => canRob(g, i, me()))]]);
+  if (g.phase === "steal" && myTurn()) return board.spots([["victim", geoOf(g).hexes[g.robber].nodes.filter((n) => g.victims.includes(g.buildings[n]?.s))]]);
+  if (g.freeWalks && myTurn() && g.phase === "main") return board.spots([["walk", spots.walk(g, me())]], c);
+  if (mode && canBuild()) return board.spots([[mode, spots[mode](g, me())]], c);
+  if (canBuild() && !draft) { // whatever you can pay for can also be built by tapping the map
+    const have = count(g, me());
+    return board.spots(["walk", "dorm", "landmark"].filter((k) => have[k] < LIMIT[k] && canAfford(g, me(), k)).map((k) => [k, spots[k](g, me())]), c, true);
+  }
+  board.spots(null);
+}
+
+function onSpot(kind, id) {
+  if (kind === "hex") return act("robber", { hex: id });
+  if (kind === "victim") return act("steal", { from: G().buildings[id].s });
+  act(kind, { [kind === "walk" ? "edge" : "node"]: id });
+  if (mode) { mode = null; drawActions(); }
+}
+
+/* ---------- trading ---------- */
+
+// One kind of card as a button. A number shows how many.
+const cardBtn = (r, n, { k, tip, label, ...more }) => h("button.hcard", { "data-k": k + r, class: `${r} ${n === 0 ? "none" : ""}`, "data-tip": tip || RESOURCE[r].name, "aria-label": `${label} ${RESOURCE[r].name}`, ...more }, ico(RESOURCE[r].icon), n ? h("b", {}, n) : null);
+
+// Two rows: tap a card above to pick it, tap it below to put it back.
+function chooser(cards, { stock, need, counts }, change) {
+  const picked = RES.flatMap((r) => Array(cards[r] || 0).fill(r)), move = (r, by) => { cards[r] = (cards[r] || 0) + by; sound.fx("card"); change(); };
+  return [
+    h("div.choose-row", {}, RES.filter(stock).map((r) => { const left = stock(r) - (cards[r] || 0); return cardBtn(r, counts || !left ? left : null, { k: "from", label: "Pick", disabled: !left || picked.length >= need, onclick: () => move(r, 1) }); })),
+    h("div.choose-row.picked", {}, picked.map((r) => h("button.hcard", { class: r, "data-tip": "Put back", "aria-label": `Put back ${RESOURCE[r].name}`, onclick: () => move(r, -1) }, ico(RESOURCE[r].icon))), Array.from({ length: need - picked.length }, () => h("span.slot")))];
+}
+
+// What the bank would make of this draft: swaps it can do now, or how many of one card to put in so that it can.
+function bankPlan() {
+  const g = G(), n = total(draft.want), hand = g.players[me()].hand;
+  if (!myTurn() || !n || RES.some((r) => (draft.want[r] || 0) > g.bank[r])) return null;
+  const k = (r) => rate(g, me(), r), from = RES.filter((r) => draft.give[r]);
+  if (from.length && from.every((r) => draft.give[r] % k(r) === 0)) {
+    const give = from.flatMap((r) => Array(draft.give[r] / k(r)).fill(r)), get = RES.flatMap((r) => Array(draft.want[r] || 0).fill(r));
+    if (give.length === n) return { swaps: give.map((x, i) => ({ give: x, get: get[i] })) };
+  }
+  if (from.length > 1) return null;
+  const [r] = (from.length ? from : RES).filter((x) => !draft.want[x] && hand[x] >= k(x) * n).sort((a, b) => k(a) - k(b) || hand[b] - hand[a]);
+  return r ? { fill: r, n: k(r) * n } : null;
+}
+
+const redraft = () => { drawTrade(); drawHand(); };
+function move(side, r, by) { // put a card into one side of the draft, or take it back
+  const g = G(), cap = side === "give" ? g.players[me()].hand[r] : 9, n = (draft[side][r] || 0) + by;
+  if (n < 0 || n > cap) return;
+  draft[side][r] = n;
+  if (by > 0) draft[side === "give" ? "want" : "give"][r] = 0; // never a card for itself
+  sound.fx("card");
+  redraft();
+}
+const ready = () => draft && total(draft.give) > 0 && total(draft.want) > 0;
+const sendOffer = () => { act("offer", draft); endTrade(); };
+
+function drawTrade() { // what they give you, what you give them, and your hand below as the pile you pick from
+  ui.top.classList.toggle("trading", !!draft);
+  if (!draft || me() < 0) return paint(ui.trade);
+  const g = G(), plan = bankPlan(), rates = (r) => `Bank rate\t${rate(g, me(), r)}:1`;
+  const row = (side, who, arrow, tip, empty) => h("div.trade-row", { class: side }, h("span.trade-who", { "data-tip": tip }, who, ico(arrow)),
+    RES.filter((r) => draft[side][r]).map((r) => cardBtn(r, draft[side][r], { k: side, label: "Take back", tip: `${RESOURCE[r].name}\nTap to take one back`, onclick: () => move(side, r, -1) })),
+    !total(draft[side]) && h("span.muted", { "data-k": "empty" }, empty));
+  const btn = (name, on, tip, onclick, badge) => h("button.build", { "data-k": name, class: on ? "can" : "", disabled: !on, "data-tip": tip, "aria-label": tip.split("\n")[0], onclick }, ico(name), badge && h("b.left", {}, badge));
+  const bank = plan?.swaps ? "Trade with the bank" : plan ? `Bank wants ${plan.n} ${RESOURCE[plan.fill].name}\nTap to put them in` : `Trade with the bank\n${RES.map((r) => `${RESOURCE[r].name}\t${rate(g, me(), r)}:1`).join("\n")}`;
+  paint(ui.trade, h("div.trade-box", { role: "group", "aria-label": "Trade" },
+    h("div.trade-main", {},
+      h("div.trade-pal.panel", {}, RES.map((r) => cardBtn(r, null, { k: "ask", label: "Ask for", tip: `Ask for ${RESOURCE[r].name}\n${rates(r)}`, onclick: () => move("want", r, 1) }))),
+      h("div.trade-rows.panel", {}, row("want", myTurn() ? ico("people") : avatar(g.turn), "down", "You get", "Pick from above"), row("give", avatar(me()), "up", "You give", "Pick from your hand"))),
+    h("div.trade-side", {},
+      myTurn() && btn("bank", !!plan, bank, () => { if (!plan.swaps) { draft.give = { [plan.fill]: plan.n }; return redraft(); } plan.swaps.forEach((x) => act("bank", x)); endTrade(); }, plan && (plan.swaps ? "\u2713" : `+${plan.n - (draft.give[plan.fill] || 0)}`)),
+      btn("people", ready(), myTurn() ? "Ask everyone (Enter)" : `Offer to ${S.seats[g.turn].name} (Enter)`, sendOffer))));
+}
+
+/* ---------- dialogs ---------- */
+
+function open(kind, spec) {
+  sheet?.close();
+  const d = dialog({ ...spec, onClose: () => { if (sheet?.kind === kind) sheet = null; } });
+  sheet = { kind, ...d };
+  return d;
+}
+
+function dialogs() {
+  const g = G(), need = me() >= 0 && g.phase === "discard" ? g.discard[me()] : 0;
+  if (sheet?.kind === "discard" && !need) sheet.close();
+  if (need && sheet?.kind !== "discard") discard(need);
+  if (g.phase === "over") { if (sheet?.kind !== "over" && !ui.seenEnd) { ui.seenEnd = true; setTimeout(over, 900); } }
+}
+
+function discard(need) {
+  const cards = {}, hand = G().players[me()].hand, body = h("div.discard");
+  const draw = () => {
+    const n = total(cards);
+    paint(body, h("p", {}, `You had more than 7 cards. Give up ${need}.`),
+      chooser(cards, { stock: (r) => hand[r], need, counts: true }, draw),
+      h("button.btn.primary.big", { disabled: n !== need, onclick: () => act("discard", { cards }) }, n === need ? "Discard" : `${n} of ${need}`));
+  };
+  draw();
+  open("discard", { title: "Trojan raid", body, must: true, cls: "low" });
+}
+
+const cardArt = (id, name) => { const p = photo(id); return h("div.art", {}, p ? h("img", { src: p, alt: name }) : null); };
+
+function cardDialog(c, ok) {
+  const card = CARDS[c] || { ...HONOR[c], icon: "trophy", what: "Worth 1 point. Nobody else sees it until the game ends." };
+  const body = h("div.cardview"), foot = h("div.row");
+  const play = (more) => { act("play", { card: c, ...more }); sheet?.close(); };
+  body.append(cardArt(card.photo, card.name), h("p", {}, card.what));
+  const g = G();
+  if (c === "fair" && ok) {
+    const take = {}, box = h("div"), go = h("button.btn.primary", { onclick: () => play({ take }) }, "Take them");
+    const draw = () => { paint(box, chooser(take, { stock: (r) => g.bank[r], need: 2 }, draw)); go.disabled = total(take) !== 2; };
+    draw(); body.append(box); foot.append(go);
+  } else if (c === "pass" && ok) {
+    body.append(h("div.picker.choose", {}, RES.map((r) => h("button.pick-add.solo", { class: r, onclick: () => play({ res: r }) }, ico(RESOURCE[r].icon), h("small", {}, RESOURCE[r].name)))));
+  } else if (CARDS[c]) foot.append(h("button.btn.primary", { disabled: !ok, onclick: () => play() }, ok ? "Play it" : "Not right now"));
+  open("card", { title: card.name, body, foot: foot.childNodes.length ? foot : null });
+}
+
+async function placeCard(i, hover) {
+  clearTimeout(ui.placeOff);
+  if (i < 0) { ui.placeOff = setTimeout(() => (ui.place.hidden = true), 120); return; }
+  const x = G().hexes[i], p = PLACES[x.place], r = RESOURCE[x.res], src = photo(x.place), credit = PHOTOS[x.place];
+  if (ui.placeAt !== i || ui.place.hidden) {
+    ui.placeAt = i;
+    const art = h("div.art", { class: r.name.toLowerCase() }, src && h("img", { src, alt: p.name }));
+    ui.place.replaceChildren(art, h("div.place-text", {},
+      h("h3", {}, p.name), h("p", {}, p.note),
+      h("div.place-row", {}, h("span.chip.tint", { style: { "--c": r.color, "--ink": r.ink } }, ico(r.icon), r.name),
+        x.num ? h("span.muted", {}, `Rolls ${x.num}, ${pips(x.num)} in 36`) : h("span.muted", {}, "Pays nothing"),
+        i === G().robber && h("span.muted", {}, "Blocked by the Trojan")),
+      credit && h("small.credit", {}, `Photo: ${credit.by}, ${credit.lic}`)));
+    if (!src) aerialCrop(x.place, 260, 130).then((c) => art.append(c));
+  }
+  ui.place.hidden = false;
+  if (!hover) ui.placeOff = setTimeout(() => (ui.place.hidden = true), 5000);
+}
+
+function over() {
+  const g = G();
+  if (!g || g.phase !== "over") return;
+  const order = g.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.points - a.p.points || (a.i === g.winner ? -1 : 1));
+  const c = (i) => count(g, i), most = Math.max(...g.rolls, 1), host = S.seats[me()]?.host;
+  open("over", {
+    title: `${S.seats[g.winner].name} graduates`, cls: "wide",
+    body: h("div.over", {},
+      h("div.art.grad", {}, photo("royce") && h("img", { src: photo("royce"), alt: "Royce Hall" }), h("div.gradname", {}, avatar(g.winner), h("strong", {}, S.seats[g.winner].name), h("span", {}, `${order[0].p.points} points in ${plural(g.round, "round")}`))),
+      h("ol.standing", {}, order.map(({ p, i }) => h("li", {}, avatar(i), h("span.pname", {}, S.seats[i].name),
+        h("span.stats", {}, h("span.stat", { "data-tip": "Dorms" }, ico("dorm"), c(i).dorm), h("span.stat", { "data-tip": "Landmarks" }, ico("landmark"), c(i).landmark), g.den === i && h("span.stat.on", { "data-tip": AWARD.den.name }, ico("paw")), g.longest === i && h("span.stat.on", { "data-tip": AWARD.longest.name }, ico("walk")), p.honors.map((x) => h("span.stat", { "data-tip": HONOR[x].name }, ico("trophy")))),
+        h("b.points", {}, p.points)))),
+      h("div.rolls", { "data-tip": "How often each number came up" }, g.rolls.slice(2).map((n, k) => h("span", { style: { "--v": n / most } }, h("i"), h("small", {}, k + 2))))),
+    foot: h("div.row", {}, h("button.btn", { onclick: () => sheet?.close() }, ico("eye"), "See the board"),
+      host && h("button.btn", { onclick: () => net.send({ t: "lobby" }) }, ico("settings"), "Lobby"),
+      host ? h("button.btn.primary", { onclick: () => net.send({ t: "start" }) }, ico("reset"), "Play again") : h("span.muted", {}, "The host can start another")),
+  });
+}
+
+function rules() {
+  const pair = (from, i, to, why) => h("li", {}, h("span.from", {}, from), h("span.to", {}, ico(i), h("b", {}, to)), h("span.why", {}, why));
+  const cost = (k) => h("li", {}, h("span.to", {}, ico(PIECE[k].icon), h("b", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => resIcon(r)))), h("span.why", {}, PIECE[k].worth || (k === "card" ? "Draw one, play next turn" : "Connects your buildings")));
+  open("rules", {
+    title: "How to play", cls: "wide",
+    body: h("div.rules", {},
+      h("p.lead", {}, "If you know Catan, you know this. Roll, collect from the places you live next to, trade, build. First to 10 points on their own turn graduates."),
+      h("h3", {}, "What things cost"), h("ul.costs", {}, cost("walk"), cost("dorm"), cost("landmark"), cost("card")),
+      h("h3", {}, "What changed names"),
+      h("ul.pairs", {},
+        pair("Brick, lumber", "coffee", "Coffee, Spirit", "Together they make a walk"), pair("Wool", "utensils", "Swipes", "Dining halls, mostly on the Hill"),
+        pair("Grain", "book", "Books", "Libraries and North Campus"), pair("Ore", "flask", "Research", "South Campus"),
+        pair("Desert", "cone", "Construction", "Under Construction Like Always. Pays nothing"), pair("Robber", "helmet", "The Trojan", "Roll a 7: hands over 7 lose half, then move him and take a card"),
+        pair("Knight", "paw", "Joe Bruin", "Chases the Trojan. Most played, at least 3, holds The Den for 2 points"), pair("Longest road", "walk", "Longest Bruin Walk", "At least 5 in a row, 2 points"),
+        pair("Road building", "bus", "BruinBus", "2 free walks"), pair("Year of plenty", "gift", "Activities Fair", "Any 2 cards"), pair("Monopoly", "ticket", "First Pass", "Name a resource, take everyone's"),
+        pair("Harbors", "bus", "Bus stops", "Trade 3:1, or 2:1 for the one shown")),
+      h("h3", {}, "New at UCLA"),
+      h("ul.pairs.new", {},
+        pair("Roll an 8", "clap", "8-Clap", "The roller takes a bonus Spirit from the bank"),
+        pair("5 or more players", "hand", "Passing period", "An extra rule for big tables, off unless the host turns it on. Raise your hand during someone's turn and you may build when it ends. No trading"),
+        pair("Optional", "helmet", "Friendly Trojan", "He leaves anyone still on 2 points alone")),
+      h("p.muted", {}, "Leave a gap of two sides between any buildings. Your second dorm pays out its places right away.")),
+  });
+}
+
+function credits() {
+  open("credits", {
+    title: "Photo credits", cls: "wide",
+    body: h("div.credits", {},
+      h("p", {}, "Aerial photo: USDA National Agriculture Imagery Program, May 2024, public domain. Place locations: OpenStreetMap contributors, ODbL. Icons: Lucide, ISC."),
+      h("p", {}, "Photos are from Wikimedia Commons, cropped and resized, each under the license shown."),
+      h("ul", {}, Object.entries(PHOTOS).map(([id, p]) => h("li", {}, h("img", { src: `img/loc/${id}.webp`, alt: "", loading: "lazy" }),
+        h("span", {}, h("a", { href: p.src, target: "_blank", rel: "noopener" }, p.title), h("small", {}, `${p.by}, `, p.licUrl ? h("a", { href: p.licUrl, target: "_blank", rel: "noopener" }, p.lic) : p.lic)))))),
+  });
+}
+
+/* ---------- events: the log and the little animations ---------- */
+
+function line(e) {
+  const w = e.seat !== undefined ? who(e.seat) : null;
+  switch (e.t) {
+    case "start": return ["next", [w, e.seat === me() ? " go first" : " goes first"]];
+    case "turn": return null;
+    case "roll": return ["dice", [w, ` rolled ${e.d[0] + e.d[1]}`]];
+    case "clap": return ["clap", ["8-Clap! ", w, e.seat === me() ? " take a Spirit" : " takes a Spirit"]];
+    case "yield": {
+      if (!e.list.length) return null;
+      const by = {};
+      for (const x of e.list) ((by[x.seat] ??= {})[x.res] = (by[x.seat][x.res] || 0) + x.n);
+      return ["plus", Object.entries(by).map(([s, c]) => h("span.got", {}, who(Number(s)), cardsRow(c)))];
+    }
+    case "short": return ["info", [`The bank ran out of ${RESOURCE[e.res].name}`]];
+    case "walk": return e.free === undefined ? null : ["walk", [w, " built a walk"]];
+    case "dorm": return ["dorm", [w, " built a dorm"]];
+    case "landmark": return ["landmark", [w, " built a landmark"]];
+    case "buy": return ["idcard", [w, " bought a BruinCard", e.card ? `: ${(CARDS[e.card] || HONOR[e.card]).name}` : ""]];
+    case "play": return [CARDS[e.card].icon, [w, ` played ${CARDS[e.card].name}`, e.res ? `: ${RESOURCE[e.res].name}` : ""]];
+    case "took": return ["gift", [w, " took ", total(e.cards) ? cardsRow(e.cards) : "nothing"]];
+    case "robber": return ["helmet", [w, ` sent the Trojan to ${PLACES[G().hexes[e.hex].place].name}`]];
+    case "steal": return ["hand", [w, " took ", e.res ? resIcon(e.res) : "a card", " from ", who(e.from)]];
+    case "discard": return ["trash", [w, ` discarded ${e.n}`]];
+    case "bank": return ["landmark", [w, " swapped ", cardsRow({ [e.give]: e.n }), " for ", cardsRow({ [e.get]: 1 })]];
+    case "trade": return ["swap", [w, " gave ", who(e.with), cardsRow(e.give), " for ", cardsRow(e.want)]];
+    case "den": return ["paw", [w, e.seat === me() ? " hold The Den" : " holds The Den"]];
+    case "longest": return ["walk", [w, e.seat === me() ? " have" : " has", ` the Longest Bruin Walk, ${e.n}`]];
+    case "passing": return ["hand", ["Passing period: ", w]];
+    case "win": return ["trophy", [w, e.seat === me() ? " graduate!" : " graduates!"]];
+    default: return null;
+  }
+}
+
+function events() {
+  const g = G(), first = !lastEvent, fresh = g.events.filter((e) => e.id > lastEvent), stick = ui.feed.scrollHeight - ui.feed.scrollTop - ui.feed.clientHeight < 40;
+  for (const e of fresh) {
+    lastEvent = e.id;
+    const l = line(e);
+    if (l) ui.feed.append(h("div.log", {}, ico(l[0]), h("span", {}, l[1])));
+    if (!first) react(e);
+  }
+  for (const c of ui.chat.pour()) {
+    if (c.seat === me()) continue;
+    sound.fx("chat");
+    if (!ui.chat.open || (narrow() && !ui.side.classList.contains("open"))) Kit.toast(`${S.seats[c.seat].name}: ${c.text}`, "info");
+  }
+  while (ui.feed.childElementCount > 160) ui.feed.firstChild.remove();
+  if (stick || first) ui.feed.scrollTop = ui.feed.scrollHeight;
+}
+
+const narrow = () => innerWidth < 720; // the stacked phone layout, same width as in style.css
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// The log tells what happened. On a phone it is folded away, so there a short message says it instead.
+const note = (text, tone) => { if (narrow() && !ui.side.classList.contains("open")) Kit.toast(text, tone); };
+
+function react(e) {
+  const g = G(), gain = e.seat === me() ? 1 : 0.55, say = (name, wait = 0) => sound.fx(name, { gain, wait }); // other people's moves are quieter
+  switch (e.t) {
+    case "roll": {
+      sound.dice();
+      ui.rolling = true;
+      drawDice();
+      setTimeout(() => { if (ui) { ui.rolling = false; ui.dice.classList.remove("roll"); } }, 1000);
+      board.flash(e.d[0] + e.d[1]);
+      if (e.d[0] + e.d[1] === 7 && g.phase === "discard") sound.fx("raid", { wait: 0.6 });
+      break;
+    }
+    case "yield":
+      [...new Set(e.list.filter((x) => x.seat === me()).map((x) => x.res))].forEach((r, i) => sound.fx(r, { wait: 0.95 + i * 0.16 })); // as your cards land
+      e.list.forEach((x, i) => setTimeout(() => board && fly(board.hexPoint(x.hex), x.seat, x.res, x.n), 450 + i * 70));
+      break;
+    case "clap": if (show.clap) sound.eightClap(); shout("8-Clap!"); fly([innerWidth / 2, 90], e.seat, "spirit", 1); break;
+    case "walk": case "dorm": case "landmark": say(e.t); break;
+    case "discard": say("discard"); pass(cardAt(e.seat), cardAt("bank"), null, e.n); break;
+    case "bank": say("bank"); pass(cardAt(e.seat, e.give), cardAt("bank", e.give), e.give, e.n); pass(cardAt("bank", e.get), cardAt(e.seat, e.get), e.get, 1, 350); break;
+    case "took": for (const r of RES) if (e.cards[r]) { // First Pass takes from everyone, the Activities Fair from the bank
+      if (e.all) g.players.forEach((_, i) => i !== e.seat && pass(cardAt(i, r), cardAt(e.seat, r), r, 1));
+      else pass(cardAt("bank", r), cardAt(e.seat, r), r, e.cards[r]);
+    } break;
+    case "robber": sound.fx("trojan"); break;
+    case "passing": say("passing"); break;
+    case "turn": if (e.seat === me()) { sound.fx("turn"); if (document.hidden) document.title = "Your turn! Westwood"; } break;
+    case "steal": sound.fx("steal", { gain: [e.seat, e.from].includes(me()) ? 1 : 0.55, wait: 0.35 }); pass(cardAt(e.from, e.res), cardAt(e.seat, e.res), e.res, 1); if (e.from === me()) note(`${S.seats[e.seat].name} took ${e.res ? RESOURCE[e.res].name : "a card"} from you`, "warn"); break;
+    case "trade":
+      sound.fx("trade", { gain: [e.seat, e.with].includes(me()) ? 1 : 0.55 });
+      for (const r of RES) { pass(cardAt(e.seat, r), cardAt(e.with, r), r, e.give[r]); pass(cardAt(e.with, r), cardAt(e.seat, r), r, e.want[r]); }
+      break;
+    case "play": say(e.card === "joe" ? "bruin" : e.card); if (e.seat !== me()) note(`${S.seats[e.seat].name} played ${CARDS[e.card].name}${e.res ? `: ${RESOURCE[e.res].name}` : ""}`, "info"); break;
+    case "buy": say("buy"); if (e.seat === me() && e.card) note(`You drew ${(CARDS[e.card] || HONOR[e.card]).name}`, "good"); break;
+    case "den": case "longest": shout(e.t === "den" ? AWARD.den.name : AWARD.longest.name); sound.fx("award", { wait: 0.3 }); break;
+    case "offer": if (e.seat !== me() && g.offers.some((o) => o.to[me()] === "wait")) sound.fx("offer"); break;
+    case "win": sound.fx("win", { wait: 0.5 }); if (show.clap) sound.eightClap(6.3); break;
+  }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Westwood"; });
+
+function fly([x, y], seat, res, n) {
+  if (calm() || document.hidden || !ui) return;
+  const to = seat === me() ? ui.hand.querySelector(`[data-res=${res}]`) || ui.hand : ui.players.querySelector(`[data-seat="${seat}"]`), r = to?.getBoundingClientRect();
+  if (!r) return;
+  for (let i = 0; i < n; i++) {
+    const el = h("span.fly", { class: res, html: icon(RESOURCE[res].icon) });
+    document.body.append(el);
+    el.animate([
+      { transform: `translate(${x - 15}px, ${y - 15}px) scale(.4)`, opacity: 0 },
+      { transform: `translate(${x - 15}px, ${y - 45}px) scale(1.25)`, opacity: 1, offset: 0.25 },
+      { transform: `translate(${r.left + Math.min(r.width / 2, 40) - 15}px, ${r.top + r.height / 2 - 15}px) scale(.7)`, opacity: 0.9 },
+    ], { duration: 850, delay: i * 110, easing: "cubic-bezier(.4,0,.2,1)", fill: "backwards" }).onfinish = () => el.remove();
+  }
+}
+
+// Where a player's cards are on screen: your own hand, their count in the side column, or the bank.
+function cardAt(seat, res) {
+  if (seat === "bank") return $(res ? `.mini.${res}` : ".bank-mark", ui.bank)?.getBoundingClientRect();
+  if (seat !== me()) return $(`[data-seat="${seat}"] .back`, ui.players)?.getBoundingClientRect();
+  return ui.hand.querySelector(`[data-res=${res}]`)?.getBoundingClientRect() || ui.at[res] || { left: ui.hand.getBoundingClientRect().left + 8, top: ui.hand.getBoundingClientRect().top + 8, width: 40, height: 48 };
+}
+// Cards travel from one place to another. Without a resource they travel face down.
+function pass(from, to, res, n = 0, wait = 0) {
+  if (calm() || document.hidden || !from || !to || !to.width) return;
+  const at = (r, dy, scale) => `translate(${r.left + r.width / 2 - 19}px, ${r.top + r.height / 2 - 26 + dy}px) scale(${scale})`;
+  for (let i = 0; i < Math.min(n, 5); i++) {
+    const el = h("span.fly.big", { class: res || "deck", html: icon(res ? RESOURCE[res].icon : "cards") });
+    document.body.append(el);
+    el.animate([
+      { transform: at(from, 0, 1), opacity: 1 },
+      { transform: at(from, from.top > innerHeight / 2 ? -46 : 24, 1.2), opacity: 1, offset: 0.3 },
+      { transform: at(to, 0, 0.75), opacity: 1, offset: 0.92 },
+      { transform: at(to, 0, 0.6), opacity: 0 },
+    ], { duration: 1050, delay: wait + i * 110, easing: "cubic-bezier(.45,0,.2,1)", fill: "both" }).onfinish = () => el.remove();
+  }
+}
+
+function shout(text) {
+  const el = h("div.shout", {}, text);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2100);
+}
+
+/* ---------- keys ---------- */
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "?") return rules();
+  if (e.key.toLowerCase() === "f" && document.fullscreenEnabled) return fullscreen();
+  if (!ui || !G() || sheet) return;
+  const g = G(), k = e.key.toLowerCase(), press = (sel) => { const b = $(sel, ui.actions); if (b && !b.disabled) b.click(); };
+  if (k === "escape") { if (board.unpick()) return; if (mode) setMode(null); else if (draft) endTrade(); }
+  else if (k === "enter" && ready() && !e.target.closest(".trade-side")) { e.preventDefault(); sendOffer(); }
+  else if (k === "enter" && board.picked !== null) { e.preventDefault(); board.commit(); }
+  else if (k === "r" && myTurn() && g.phase === "roll") act("roll");
+  else if (k === "e" && (canBuild())) act("end");
+  else if (k === "t") press(".swap");
+  else if (k === "c") board.fit();
+  else if ("1234".includes(k)) press(`[data-kind=${["walk", "dorm", "landmark", "buy"][k - 1]}]`);
+});
+addEventListener("resize", () => { if (ui) layout(); });
+addEventListener("hashchange", () => { const c = location.hash.slice(1); if (c && c !== S?.code) (store.name ? enter(c) : home()); });
+
+/* ---------- go ---------- */
+
+if (location.hash.length > 1 && store.name) enter(location.hash.slice(1).toUpperCase());
+else home();
+// For poking at a running table from the console or a test.
+window.westwood = { get state() { return S; }, get net() { return net; }, get board() { return board; }, heard: sound.heard };

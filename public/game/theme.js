@@ -1,0 +1,96 @@
+// Words, colors and icons that turn the rules into UCLA. Change these to re-skin the game.
+
+// Resource colors tint the hexes and cards; icons are 24px strokes (Lucide, ISC).
+export const RESOURCE = {
+  coffee: { name: "Coffee", color: "#8a5230", ink: "#fff", icon: "coffee" },
+  spirit: { name: "Spirit", color: "#f2b400", ink: "#3b2a00", icon: "megaphone" },
+  swipes: { name: "Swipes", color: "#d9542b", ink: "#fff", icon: "utensils" },
+  books: { name: "Books", color: "#2774ae", ink: "#fff", icon: "book" },
+  research: { name: "Research", color: "#1f8a70", ink: "#fff", icon: "flask" },
+  construction: { name: "Construction", color: "#8b8f97", ink: "#fff", icon: "cone" },
+};
+
+export const PIECE = {
+  walk: { name: "Walk", icon: "walk", worth: "" },
+  dorm: { name: "Dorm", icon: "dorm", worth: "1 point" },
+  landmark: { name: "Landmark", icon: "landmark", worth: "2 points" },
+  card: { name: "BruinCard", icon: "idcard", worth: "" },
+};
+
+export const CARDS = {
+  joe: { name: "Joe Bruin", icon: "paw", what: "Chase the Trojan to another hex and take a card. Three of these win The Den.", photo: "joe" },
+  bus: { name: "BruinBus", icon: "bus", what: "Place 2 walks for free.", photo: "wilson" },
+  fair: { name: "Activities Fair", icon: "gift", what: "Free stuff! Take any 2 cards from the bank.", photo: "dickson" },
+  pass: { name: "First Pass", icon: "ticket", what: "You enroll first. Name a resource and take everyone's.", photo: "young" },
+};
+
+export const HONOR = {
+  natty: { name: "NCAA Title", photo: "pauley" },
+  nobel: { name: "Nobel Prize", photo: "boelter" },
+  spring: { name: "Spring Sing Win", photo: "tennis" },
+  pyramid: { name: "Pyramid of Success", photo: "drake" },
+  bear: { name: "Rubbed the Bear's Paw", photo: "janss" },
+};
+
+export const AWARD = {
+  den: { name: "The Den", icon: "paw", what: "Most Joe Bruins played, at least 3. Worth 2 points." },
+  longest: { name: "Longest Bruin Walk", icon: "walk", what: "Longest unbroken walk, at least 5. Worth 2 points." },
+};
+
+// Eight seats. Chosen to stay apart from each other and from the resource tints.
+export const SEAT = [
+  { name: "Blue", color: "#1e63ff", ink: "#fff" },
+  { name: "Gold", color: "#ffd100", ink: "#1c1600" },
+  { name: "White", color: "#f7f7f2", ink: "#222" },
+  { name: "Magenta", color: "#e6309b", ink: "#fff" },
+  { name: "Green", color: "#27c93f", ink: "#04240a" },
+  { name: "Orange", color: "#ff7a1a", ink: "#2a1000" },
+  { name: "Purple", color: "#8c4bff", ink: "#fff" },
+  { name: "Black", color: "#23262e", ink: "#fff" },
+];
+
+// Quick chat, all things people have actually shouted.
+export const SHOUTS = ["Go Bruins!", "8-clap!", "Fight! Fight! Fight!", "Trade?", "It's a bit of a walk", "See you at Powell", "Bruin time, 10 late", "Boo Trojans"];
+
+// Icon paths in the kit's format: 24px box, 2px strokes.
+export const ICONS = {
+  coffee: '<path d="M10 2v2M14 2v2M6 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>',
+  megaphone: '<path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14M8 6v8"/>',
+  utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+  book: '<path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  flask: '<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/>',
+  cone: '<path d="M9.3 6.2h5.4M7.7 12h8.6M6 18h12"/><path d="m5 21 5.2-17.3a1 1 0 0 1 1-.7h1.6a1 1 0 0 1 1 .7L19 21M2 21h20"/>',
+  walk: '<circle cx="13" cy="4" r="1.6"/><path d="m8 21 3-6 .5-6L8 11v3M11 15l3 2 1 4M11.500 9l2.500 2.500 3 .5"/>',
+  dorm: '<path d="M4 21V9l8-6 8 6v12zM9 21v-5h6v5M9 11h.01M15 11h.01"/>',
+  landmark: '<path d="M3 21V8l2.500-4L8 8v13M16 21V8l2.500-4L21 8v13M8 12h8M2 21h20M10.500 21v-4a1.500 1.500 0 0 1 3 0v4M8 9l4-2 4 2"/>',
+  idcard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5 16a3 3 0 0 1 6 0M14 10h5M14 14h3"/>',
+  paw: '<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.500a3.500 3.500 0 0 1-6.840 1.045Q6.520 17.480 4.460 16.840A3.500 3.500 0 0 1 5.500 10Z"/>',
+  bus: '<path d="M8 6v6M16 6v6M2 12h20M18 18h2a1 1 0 0 0 1-1V8a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v9a1 1 0 0 0 1 1h2M10 18h4"/><circle cx="8" cy="18" r="2"/><circle cx="16" cy="18" r="2"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.500 8a2.500 2.500 0 0 1 0-5C11 3 12 8 12 8s1-5 4.500-5a2.500 2.500 0 0 1 0 5"/>',
+  ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2ZM13 5v2M13 17v2M13 11v2"/>',
+  trophy: '<path d="M6 9H4.500a2.500 2.500 0 0 1 0-5H6M18 9h1.500a2.500 2.500 0 0 0 0-5H18M4 22h16M10 14.660V17c0 .55-.47.98-.97 1.210C7.850 18.750 7 20.240 7 22M14 14.660V17c0 .55.470.98.970 1.210C16.150 18.750 17 20.240 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  swords: '<path d="M12 2a7 7 0 0 0-7 7v5l3 2v3h8v-3l3-2V9a7 7 0 0 0-7-7ZM9 11h.01M15 11h.01M12 13v3M12 2V0"/>',
+  helmet: '<path d="M5 13a7 7 0 0 1 14 0v3h-4v-2.500h-2V20h-2v-6.500H9V16H5z"/><path d="M12 6V3M7 7.500C8 4.500 9.500 3 12 3s4.500 1 6 3.500"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h.01M16 8h.01M8 16h.01M16 16h.01M12 12h.01"/>',
+  swap: '<path d="m16 3 4 4-4 4M20 7H4"/><path d="M8 21l-4-4 4-4M4 17h16"/>',
+  hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v2M10 10.500V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.800 0-4.500-.860-5.990-2.340l-3.600-3.600a2 2 0 0 1 2.830-2.820L7 15"/>',
+  next: '<path d="M5 4v16l10-8zM19 5v14"/>',
+  bot: '<path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2"/><path d="M15 13v2M9 13v2"/>',
+  crown: '<path d="M11.560 3.270a.5.5 0 0 1 .880 0l2.950 5.600a1 1 0 0 0 1.520.300L21.180 5.500a.5.5 0 0 1 .800.520l-2.830 10.250a1 1 0 0 1-.960.730H5.810a1 1 0 0 1-.960-.730L2.020 6.020a.5.5 0 0 1 .800-.520l4.270 3.670a1 1 0 0 0 1.520-.300zM5 21h14"/>',
+  chat: '<path d="M7.900 20A9 9 0 1 0 4 16.100L2 22Z"/>',
+  map: '<path d="M14.110 5.550a2 2 0 0 0 1.780 0l3.660-1.830A1 1 0 0 1 21 4.620v12.760a1 1 0 0 1-.550.900l-4.560 2.270a2 2 0 0 1-1.780 0l-4.220-2.110a2 2 0 0 0-1.780 0l-3.660 1.830A1 1 0 0 1 3 19.380V6.620a1 1 0 0 1 .550-.900l4.560-2.270a2 2 0 0 1 1.780 0zM15 5.760v15M9 3.240v15"/>',
+  cards: '<rect x="3" y="6" width="12" height="16" rx="2"/><path d="M8 2h10a3 3 0 0 1 3 3v12"/>',
+  people: '<circle cx="12" cy="9" r="3.500"/><path d="M5.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6zM6.500 11.500a2.800 2.800 0 1 1 1.200-5M3.800 17H2c0-2.300 1.200-4 3.200-4.700M17.500 11.500a2.800 2.800 0 1 0-1.200-5M20.200 17H22c0-2.300-1.200-4-3.200-4.700"/>',
+  down: '<path d="M12 4v16M5 13l7 7 7-7"/>',
+  up: '<path d="M12 20V4M5 11l7-7 7 7"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4ZM22 2 11 13"/>',
+  center: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
+  shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>',
+  clap: '<path d="m11 14-3-3a1.500 1.500 0 0 1 2-2l5 5M9 9 7 7a1.500 1.500 0 0 1 2-2l6 6M13 9l-3-3a1.500 1.500 0 0 1 2-2l6 6V8a1.500 1.500 0 0 1 3 0v6a7 7 0 0 1-12 5l-4-4a1.500 1.500 0 0 1 2-2l1 1M4 3l1 2M2 7h2M8 1v2"/>',
+  gear: '<path d="M12.220 2h-.440a2 2 0 0 0-2 2v.180a2 2 0 0 1-1 1.730l-.430.250a2 2 0 0 1-2 0l-.150-.080a2 2 0 0 0-2.730.730l-.220.380a2 2 0 0 0 .730 2.730l.150.100a2 2 0 0 1 1 1.720v.510a2 2 0 0 1-1 1.740l-.150.090a2 2 0 0 0-.730 2.730l.220.380a2 2 0 0 0 2.730.730l.150-.080a2 2 0 0 1 2 0l.430.250a2 2 0 0 1 1 1.730V20a2 2 0 0 0 2 2h.440a2 2 0 0 0 2-2v-.180a2 2 0 0 1 1-1.730l.430-.250a2 2 0 0 1 2 0l.150.080a2 2 0 0 0 2.730-.730l.220-.390a2 2 0 0 0-.730-2.730l-.150-.080a2 2 0 0 1-1-1.740v-.500a2 2 0 0 1 1-1.740l.150-.090a2 2 0 0 0 .730-2.730l-.220-.380a2 2 0 0 0-2.730-.730l-.150.080a2 2 0 0 1-2 0l-.430-.250a2 2 0 0 1-1-1.730V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  bank: '<path d="M3 21h18M5 17h14M6 17v-6M10 17v-6M14 17v-6M18 17v-6"/><path d="M12 3l8 4.500H4z"/>',
+  hourglass: '<path d="M5 22h14M5 2h14M17 22v-4.200a2 2 0 0 0-.6-1.400L12 12l-4.400 4.400a2 2 0 0 0-.6 1.400V22M7 2v4.200a2 2 0 0 0 .6 1.400L12 12l4.400-4.400a2 2 0 0 0 .6-1.400V2"/>',
+  rulebook: '<path d="M4 19.500v-15A2.500 2.500 0 0 1 6.500 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.500a1 1 0 0 1 0-5H20M8 7h6M8 11h8"/>',
+  door: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  camera: '<path d="M14.500 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+};
