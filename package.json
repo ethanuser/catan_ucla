@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --port 8787",
-    "deploy": "wrangler deploy",
+    "dev": "wrangler dev -c worker.jsonc --port 8787",
+    "deploy": "wrangler deploy -c worker.jsonc && wrangler pages deploy --branch main",
     "test": "node --test \"test/*.test.js\"",
     "sim": "node test/sim.js"
   },

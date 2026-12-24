@@ -2,6 +2,14 @@
 
 A Catan-style hex game played on a real aerial photo of UCLA. 1 to 8 players, online, with bots for empty seats. No accounts: open a room, send the link.
 
+**Play it: https://westwood-game.pages.dev** (friends only, so it asks for a password)
+
+![A game in progress on the campus map](docs/game.jpg)
+
+| A trade offer | The lobby | On a phone |
+| --- | --- | --- |
+| ![A bot offers a trade](docs/trade.jpg) | ![Choosing the map, rules and bot skill](docs/lobby.jpg) | <img src="docs/phone.jpg" alt="The same game on a phone" width="180"> |
+
 ## Play on this computer
 
 ```bash
@@ -13,13 +21,28 @@ Then open http://localhost:8787. To try a second person in the same browser, add
 
 ## Put it online for free
 
-It runs on Cloudflare Workers with one Durable Object per room, which the free plan covers.
+It runs on Cloudflare's free plan in two parts, both published by one command:
 
-**From GitHub (publishes again on every push):** in the [Cloudflare dashboard](https://dash.cloudflare.com), open Workers & Pages, create an application, import this repository and keep the name `westwood`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
+```bash
+npm run deploy
+```
 
-**From this folder:** run `npx wrangler login` once, then `npm run deploy`.
+- **The site** (`wrangler.jsonc`, `functions/`) is a Cloudflare Pages project, `westwood-game`. It asks for the password and passes room traffic on.
+- **The game server** (`worker.jsonc`, `src/`) is a Worker with one Durable Object per room. It has no public address of its own.
 
-Either way you get an address like `https://westwood.YOURNAME.workers.dev`. To change it, edit `name` in `wrangler.jsonc`; the name in the dashboard must match.
+Pushing to GitHub does not publish; the command above does.
+
+**Your own copy:** run `npx wrangler login`, change `name` in `wrangler.jsonc` to a free name, create the project with `npx wrangler pages project create NAME`, then set its two secrets before you deploy:
+
+```bash
+npx wrangler pages secret put SITE_PASSWORD
+```
+
+```bash
+npx wrangler pages secret put SESSION_SECRET
+```
+
+`SITE_PASSWORD` is what friends type (capitals don't matter). `SESSION_SECRET` is any long random string. To change the password later, set it again and deploy; everyone then signs in again. `npm run dev` has no password.
 
 **Free limits** (checked December 2026): 100,000 requests and 13,000 GB-s of Durable Object time a day. Rooms sleep while nothing happens, so a night with friends uses a small part of that. Past a limit, the game stops until the next day (midnight UTC) and nothing is charged. See [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 

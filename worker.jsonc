@@ -1,0 +1,14 @@
+// The game server: one Durable Object per room. In production only the Pages site talks to it (see wrangler.jsonc).
+// "npm run dev" runs it with the page included, so one command is enough on your own computer.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "westwood",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/ws/*"] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }] },
+  // SQLite-backed Durable Objects are the kind included in the free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }]
+}

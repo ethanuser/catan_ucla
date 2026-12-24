@@ -13,6 +13,7 @@ export function token() {
 
 export async function newRoom() {
   const r = await fetch("/api/new", { method: "POST" });
+  if (r.status === 401) { location.reload(); return new Promise(() => {}); } // signed out: back to the password page
   const { code, error } = await r.json();
   if (!code) throw new Error(error || "Couldn't make a room.");
   return code;

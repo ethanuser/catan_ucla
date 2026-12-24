@@ -1,10 +1,8 @@
+// The site on Cloudflare Pages: public/ as it is, with /api and /ws passed on to the game server (worker.jsonc).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "westwood",
-  "main": "src/worker.js",
+  "name": "westwood-game",
+  "pages_build_output_dir": "./public",
   "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/ws/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }] },
-  // SQLite-backed Durable Objects are the kind included in the free plan.
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }]
+  "services": [{ "binding": "GAME", "service": "westwood" }]
 }

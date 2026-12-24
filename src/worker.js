@@ -1,5 +1,5 @@
 // Cloudflare Worker: hands out room codes and passes sockets to the room's Durable Object.
-// The page itself is served from public/ by the assets binding (see wrangler.jsonc).
+// The page itself is served from public/ by the assets binding (see worker.jsonc).
 import { DurableObject } from "cloudflare:workers";
 import { Room } from "./room.js";
 
