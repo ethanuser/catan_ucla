@@ -1,10 +1,12 @@
 // One room: its lobby, its game and who is connected. Knows nothing about sockets or storage, so it
 // runs the same in the Cloudflare worker and in tests. The host passes in the time and random seeds.
-import { create, apply, view, waiting, has, RES } from "../public/game/engine.js";
+import { create, upgrade, apply, view, waiting, has, RES } from "../public/game/engine.js";
 import { next, think, SKILL } from "../public/game/bots.js";
+import { SIZES } from "../public/game/board.js";
+import { SEAT } from "../public/game/theme.js";
 
 export const BOTS = ["Powell Cat", "Josie", "Hill Squirrel", "Night Owl", "Flyer Guy", "Delivery Bot", "Grad TA", "Frosh"];
-export const COLORS = 8;
+export const COLORS = SEAT.length;
 const AWAY_MS = 45_000;   // how long a missing player is waited for before a bot plays for them
 const OFFER_MS = 15_000;  // how long a bot keeps its trade offer open for people to answer
 const NO_TAKERS_MS = 1500; // the same, when nobody still thinking has the cards for it
@@ -17,9 +19,11 @@ const fail = (m) => { throw new Error(m); };
 export class Room {
   constructor(code, saved) {
     Object.assign(this, {
-      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, timer: 0, bots: "medium" },
-      game: null, chat: [], chatId: 0, since: 0, waitKey: "", nextId: 1,
+      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, rivalry: false, size: "auto", timer: 0, bots: "medium" },
+      game: null, chat: [], chatId: 0, since: 0, waitKey: "", nextId: 1, startedAt: 0, endedAt: 0,
     }, saved);
+    this.opts = { rivalry: false, size: "auto", ...this.opts }; // rooms saved before these existed
+    this.game = upgrade(this.game);
     this.online = new Map(); // seat id -> open connections, never saved
   }
 
@@ -86,6 +90,7 @@ export class Room {
         if (!this.game) fail("The game hasn't started.");
         if (!me) fail("You're watching this one.");
         apply(this.game, i, msg.a);
+        this.ended(now);
         return;
       case "chat": {
         if (!me) fail("Take a seat to chat.");
@@ -135,8 +140,14 @@ export class Room {
         if (Object.keys(o).some((k) => k !== "bots")) lobbyOnly(); // bot skill may change during a game too
         if (Object.hasOwn(SKILL, o.bots)) cur.bots = o.bots;
         if (["campus", "shuffle"].includes(o.map)) cur.map = o.map;
-        if (Number.isInteger(o.points) && o.points >= 6 && o.points <= 14) cur.points = o.points;
+        if (Number.isInteger(o.points) && o.points >= 6 && o.points <= 18) cur.points = o.points;
         if ([0, 45, 90, 150].includes(o.timer)) cur.timer = o.timer;
+        if (["auto", ...Object.keys(SIZES)].includes(o.size)) cur.size = o.size;
+        // Rivalry Week hands out more points, so the usual target moves with it.
+        if (typeof o.rivalry === "boolean" && o.rivalry !== cur.rivalry) {
+          cur.rivalry = o.rivalry;
+          if (cur.points === (o.rivalry ? 10 : 13)) cur.points = o.rivalry ? 13 : 10;
+        }
         for (const k of ["clap", "friendly", "passing"]) if (typeof o[k] === "boolean") cur[k] = o[k];
         return;
       }
@@ -148,6 +159,8 @@ export class Room {
         const { timer, bots, ...opts } = this.opts;
         this.game = create({ players: this.seats.map(({ name, color }) => ({ name, color })), opts, seed });
         for (const s of this.seats) s.away = false;
+        this.startedAt = now;
+        this.endedAt = 0;
         this.waitKey = "";
         return;
       }
@@ -169,6 +182,8 @@ export class Room {
     }
   }
 
+  ended(now) { if (this.game?.phase === "over") this.endedAt ||= now; }
+
   say(entry) {
     this.chat.push({ id: ++this.chatId, ...entry });
     if (this.chat.length > KEEP_CHAT) this.chat.shift();
@@ -178,6 +193,11 @@ export class Room {
 
   // Does whatever is due and returns when to call again (0 for never). changed says whether to broadcast.
   tick(now) {
+    const out = this.step(now);
+    this.ended(now);
+    return out;
+  }
+  step(now) {
     const g = this.game;
     if (!g || g.phase === "over") return { at: 0, changed: false };
     let changed = false;
@@ -198,7 +218,7 @@ export class Room {
     const move = next(g, this.isBot, this.opts.bots || "medium");
     if (move && (["answer", "raise"].includes(move.action.type) || now >= this.since + this.pace(move))) {
       try { apply(g, move.seat, move.action); } catch { // a bot must never freeze the table: skip the move, and the turn if it is theirs
-        if (g.phase === "main" && g.turn === move.seat && move.action.type !== "answer") apply(g, move.seat, { type: "end" });
+        if (g.phase === "main" && g.turn === move.seat && move.action.type !== "answer") { g.freeWalks = 0; apply(g, move.seat, { type: "end" }); }
         return { at: now + BOT_MS, changed: true };
       }
       return { at: now + (["answer", "raise"].includes(move.action.type) ? 1 : 0), changed: true };
@@ -217,6 +237,12 @@ export class Room {
         return { at: now + BOT_MS, changed: true };
       }
       times.push(this.since + patience);
+    }
+
+    // Only bots to wait for, yet none has a move: end the turn rather than sit there.
+    if (!times.length && g.phase === "main" && this.isBot(g.turn)) {
+      apply(g, g.turn, { type: "end" });
+      return { at: now + BOT_MS, changed: true };
     }
 
     for (const i of waiting(g)) {
@@ -270,6 +296,7 @@ export class Room {
       t: "state", code: this.code, you, clock, opts: this.opts,
       seats: this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, bot: s.bot, away: s.away, on: s.bot || this.online.has(s.id), host: s.id === this.host })),
       game: this.game && view(this.game, you),
+      time: this.endedAt && this.startedAt ? this.endedAt - this.startedAt : 0,
       chat: this.chat,
     };
   }

@@ -236,14 +236,19 @@
       if ("clip" in n.dataset && n.scrollWidth <= n.clientWidth + 1) return null;
       return n;
     };
+    const say = (t) => window.Kit.tipPart?.(t) || el("span", { textContent: t }); // Westwood: an app can draw part of a tooltip itself
     function render(text) {
       tip.replaceChildren();
       if (text.includes("\n")) {
-        for (const line of text.split("\n")) tip.append(el("div", { className: "tip-row" }, ...line.split("\t").map((t) => el("span", { textContent: t }))));
+        text.split("\n").forEach((line, i) => {
+          const m = !i && line.match(KEY), key = m && isKey(m[1]), cells = (key ? line.replace(KEY, "") : line).split("\t").map(say); // the first line is the title, so its key is a key cap too
+          if (key) cells.push(el("kbd", { textContent: m[1] }));
+          tip.append(el("div", { className: "tip-row" }, ...cells));
+        });
         return;
       }
       const m = text.match(KEY), key = m && isKey(m[1]);
-      tip.append(el("span", { textContent: key ? text.replace(KEY, "") : text }));
+      tip.append(say(key ? text.replace(KEY, "") : text));
       if (key) tip.append(el("kbd", { textContent: m[1] }));
     }
     function place(n) {
@@ -318,7 +323,10 @@
       move();
       requestAnimationFrame(() => requestAnimationFrame(() => seg.classList.add("ready"))); // no slide on first placement
       new MutationObserver(move).observe(seg, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-checked", "hidden"] });
-      new ResizeObserver(move).observe(seg);
+      // When the control itself changes size, the highlight goes with it at once. It only slides between choices.
+      const snap = () => { thumb.style.transition = "none"; move(); void thumb.offsetWidth; thumb.style.transition = ""; };
+      const sized = new ResizeObserver(snap); sized.observe(seg);
+      seg.querySelectorAll(':scope > [role="radio"]').forEach((b) => sized.observe(b));
       // roving focus: only the chosen option is a tab stop
       const sync = () => seg.querySelectorAll(':scope > [role="radio"]').forEach((b) => (b.tabIndex = b.getAttribute("aria-checked") === "true" ? 0 : -1));
       sync(); new MutationObserver(sync).observe(seg, { subtree: true, attributes: true, attributeFilter: ["aria-checked"] });

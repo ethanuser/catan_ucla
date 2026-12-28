@@ -195,6 +195,7 @@ test("trading: both sides need the cards, only yes can be dealt, off-turn offers
   assert.throws(() => act(g, s, "offer", { give: { coffee: 1 }, want: {} }), /Both sides/);
   act(g, s, "offer", { give: { coffee: 1 }, want: { books: 1 } });
   const { id } = g.offers[0];
+  assert.deepEqual(g.offers[0].to, { [o]: "wait", [q]: "no", [(s + 3) % 4]: "no" }, "whoever lacks the cards has said no already");
   assert.throws(() => act(g, q, "answer", { id, yes: true }), /don't have/);
   assert.throws(() => act(g, s, "deal", { id, with: o }), /haven't said yes/);
   act(g, o, "answer", { id, yes: true });
@@ -286,5 +287,163 @@ test("junk actions are refused and change nothing", () => {
 });
 
 test("bots finish games at every table size", () => {
+  playOut({ n: 2, seed: 11, opts: { rivalry: true } });
+  playOut({ n: 8, seed: 12, opts: { rivalry: true, size: "XL" }, skill: "medium" });
   for (let n = 2; n <= 8; n++) playOut({ n, seed: n, opts: {} });
+});
+
+test("trading: nobody can ask for what nobody has, and offers keep up with the cards", () => {
+  const g = main(started()), s = g.turn, o = (s + 1) % 4;
+  give(g, s, { coffee: 2, spirit: 2, swipes: 1, books: 1 }); give(g, o, { research: 1 });
+  assert.throws(() => act(g, s, "offer", { give: { coffee: 1 }, want: { books: 1 } }), /No other player/);
+  assert.throws(() => act(g, s, "offer", { give: { coffee: 1 }, want: { research: 2 } }), /No other player/);
+  assert.throws(() => act(g, o, "offer", { give: { research: 1 }, want: { coffee: 3 } }), /doesn't have that/);
+  assert.equal(g.offers.length, 0);
+  assert.deepEqual(E.view(g, s).held, { coffee: false, spirit: false, swipes: false, books: false, research: true });
+  assert.equal(E.view(g, o).held, undefined, "only the player whose turn it is gets told");
+  act(g, s, "offer", { give: { coffee: 1 }, want: { research: 1 } });
+  act(g, o, "answer", { id: g.offers[0].id, yes: true });
+  give(g, o, { research: -1 });
+  act(g, s, "walk", { edge: E.spots.walk(g, s)[0] });
+  assert.equal(g.offers[0].to[o], "no", "a yes without the cards is taken back");
+  act(g, s, "walk", { edge: E.spots.walk(g, s)[0] });
+  assert.equal(g.offers.length, 0, "the offer goes when its coffee is spent");
+});
+
+test("map size: the host can go larger than the player count needs, never smaller", () => {
+  assert.equal(fresh(2).size, "S");
+  assert.equal(fresh(2, { size: "XL" }).hexes.length, 61);
+  assert.equal(fresh(8, { size: "S" }).size, "L");
+  for (const map of ["campus", "shuffle"]) {
+    const g = fresh(8, { size: "XL", map }), geo = E.geoOf(g);
+    assert.ok(g.hexes.every((h) => (h.res === "construction") === !h.num));
+    g.hexes.forEach((h, i) => { if ([6, 8].includes(h.num)) assert.ok(geo.hexes[i].near.every((j) => ![6, 8].includes(g.hexes[j].num))); });
+    assert.equal(geo.portEdges.length, g.stops.length);
+  }
+});
+
+const mine = (g, s) => Object.keys(g.buildings).map(Number).filter((n) => g.buildings[n].s === s);
+test("Rivalry Week: guards cost cards, stop the Trojan, and go home after game day", () => {
+  const g = main(started(4, { rivalry: true, points: 13 })), s = g.turn, [n] = mine(g, s);
+  give(g, s, { coffee: 1, swipes: 1, books: 1 });
+  act(g, s, "guard", { node: n });
+  assert.equal(E.total(g.players[s].hand), 1);
+  assert.throws(() => act(g, s, "guard", { node: n }), /has none/);
+  const hex = E.geoOf(g).nodes[n].hexes.find((h) => g.hexes[h].num && !E.geoOf(g).hexes[h].nodes.some((m) => m !== n && g.buildings[m]));
+  if (hex !== undefined) assert.deepEqual(E.victimsAt(g, hex, (s + 1) % 4), []);
+  assert.equal(E.rivals(g), 2);
+  give(g, s, { coffee: 1, swipes: 1 });
+  act(g, s, "guard", { node: mine(g, s)[1] });
+  g.rivalry.left = 1;
+  act(g, s, "end");
+  const day = g.events.find((e) => e.t === "gameday");
+  assert.deepEqual([day.held, day.guards, day.need, day.top], [true, 2, 2, [s]]);
+  assert.equal(g.players[s].pins, 1);
+  assert.equal(E.openPoints(g, s), 3);
+  assert.equal(E.allGuards(g), 0);
+  assert.equal(E.rivals(g), 3, "they come back in greater numbers");
+  assert.equal(g.rivalry.left, 12);
+  check(g);
+});
+
+test("Rivalry Week: a lost game day paints one building of whoever posted fewest, until it is scrubbed", () => {
+  const g = main(started(4, { rivalry: true })), s = g.turn, o = (s + 1) % 4;
+  g.buildings[mine(g, s)[0]].guard = true;
+  g.rivalry.left = 1;
+  act(g, s, "end");
+  const painted = Object.values(g.buildings).filter((b) => b.paint);
+  assert.equal(painted.length, 3);
+  assert.ok(!painted.some((b) => b.s === s), "the one who posted a guard is spared");
+  main(g); g.rivalry.left = 1;
+  act(g, o, "end");
+  assert.ok([0, 1, 2, 3].every((i) => mine(g, i).filter((n) => g.buildings[n].paint).length <= 1), "never more than one each");
+  main(g); g.turn = o;
+  const n = E.spots.scrub(g, o)[0];
+  assert.throws(() => act(g, o, "scrub", { node: n }), /don't have the cards/);
+  give(g, o, { spirit: 1, swipes: 1 });
+  act(g, o, "scrub", { node: n });
+  assert.equal(E.spots.scrub(g, o).length, 0);
+  assert.throws(() => act(main(started()), 0, "guard", { node: 1 }), /Rivalry Week/);
+});
+
+test("Rivalry Week: programs are bought with Buzz and change the numbers they say they do", () => {
+  const g = main(started(4, { rivalry: true, points: 13 })), s = g.turn, p = g.players[s], grow = (name) => act(g, s, "program", { name });
+  assert.throws(() => grow("arts"), /takes 2 Buzz/);
+  p.buzz = 27;
+  assert.equal(E.handLimit(g, s), 7);
+  grow("academics"); assert.equal(E.handLimit(g, s), 10);
+  grow("academics"); assert.equal(E.costOf(g, s, "card").swipes, 0);
+  const before = E.points(g, s);
+  grow("academics"); assert.equal(E.points(g, s), before + 2);
+  grow("arts"); assert.ok(E.rate(g, s, "books") <= 3);
+  grow("arts"); assert.equal(E.rate(g, s, "books"), 2);
+  g.buildings[mine(g, s)[0]].guard = true;
+  grow("athletics"); assert.equal(E.costOf(g, s, "guard").swipes, 0); assert.equal(E.guardsOf(g, s), 1);
+  grow("athletics"); assert.equal(E.guardsOf(g, s), 2);
+  assert.throws(() => grow("academics"), /as good as it gets/);
+  assert.throws(() => grow("toString"), /three programs/);
+  assert.equal(p.perks.length, E.PERK_LIMIT); // one card for each level, and what doesn't fit becomes Buzz
+  assert.equal(p.buzz, 27 - 9 - 5 - 5 + 3);
+});
+
+test("the end-of-game numbers stay hidden until the game is over", () => {
+  const { g } = playOut({ n: 3, seed: 4, opts: { rivalry: true } });
+  const v = E.view(g, 0);
+  assert.equal(v.stats.length, 3);
+  assert.deepEqual(v.race.at(-1), g.players.map((_, i) => E.points(g, i)));
+  g.phase = "main";
+  assert.equal(E.view(g, 0).stats, undefined);
+  assert.equal(E.view(g, 0).race, undefined);
+});
+
+test("Rivalry Week: a senior counts for one more, and stays on as a regular guard after game day", () => {
+  const g = main(started(4, { rivalry: true })), s = g.turn, p = g.players[s], [node] = mine(g, s);
+  Object.assign(p.hand, { spirit: 1, research: 1 });
+  assert.throws(() => act(g, s, "senior", { node }), /already posted/);
+  g.buildings[node].guard = true;
+  act(g, s, "senior", { node });
+  assert.equal(E.guardsOf(g, s), 2);
+  assert.throws(() => act(g, s, "senior", { node }), /already posted/);
+  g.rivalry.left = 1;
+  act(g, s, "end");
+  assert.equal(g.rivalry.raids, 1);
+  assert.equal(g.buildings[node].guard, true);
+  assert.equal(g.buildings[node].senior, undefined);
+});
+
+test("Rivalry Week: each perk card does what it says, once, on your turn", () => {
+  const fresh = () => { const g = main(started(4, { rivalry: true })); for (const p of g.players) for (const r of E.RES) { g.bank[r] += p.hand[r]; p.hand[r] = 0; } return g; };
+  const play = (g, card) => { g.players[g.turn].perks = [card]; act(g, g.turn, "perk", { card }); assert.deepEqual(g.players[g.turn].perks, []); };
+  let g = fresh(), s = g.turn;
+  assert.throws(() => act(g, s, "perk", { card: "hours" }), /don't have/);
+  g.players[s].perks = ["credit"];
+  assert.throws(() => act(g, (s + 1) % 4, "perk", { card: "credit" }));
+  play(g, "hours"); assert.deepEqual([g.players[s].hand.books, g.players[s].hand.research], [1, 1]);
+  play(g, "tailgate"); assert.equal(E.handSize(g.players[s]), 5);
+  play(g, "credit"); assert.equal(g.players[s].buzz, 2);
+  play(g, "rush"); assert.equal(E.rate(g, s, "books"), 2); assert.ok(E.rate(g, (s + 1) % 4, "books") > 2);
+  act(g, s, "end"); assert.equal(g.rush, false); // only for that turn
+  g = fresh(); s = g.turn;
+  const rich = (s + 1) % 4; g.players[rich].hand.coffee = 3; g.bank.coffee -= 3;
+  play(g, "curve"); assert.equal(E.handSize(g.players[s]), 1); assert.equal(g.players[rich].hand.coffee, 2);
+  play(g, "walkon"); assert.equal(E.guardsOf(g, s), 1);
+  g.buildings[mine(g, s)[0]].paint = true;
+  play(g, "mural"); assert.equal(E.spots.scrub(g, s).length, 0); assert.equal(g.players[s].buzz, 1);
+  g.robber = g.hexes.findIndex((h) => h.res !== "construction");
+  play(g, "crowd"); assert.equal(g.hexes[g.robber].res, "construction");
+  g.players[s].perks = ["crowd"];
+  assert.throws(() => act(g, s, "perk", { card: "crowd" }), /already stuck/);
+  play(g, "mic"); assert.equal(g.freeWalks, 1);
+});
+
+test("other players see how many perk cards you hold, not which", () => {
+  const g = main(started(3, { rivalry: true })), s = g.turn;
+  g.players[s].buzz = 2;
+  act(g, s, "program", { name: "arts" });
+  const other = E.view(g, (s + 1) % 3), own = E.view(g, s), drew = (v) => v.events.findLast((e) => e.t === "perk");
+  assert.equal(other.players[s].perksN, 1);
+  assert.equal(other.players[s].perks, undefined);
+  assert.equal(drew(other).card, undefined);
+  assert.equal(drew(other).secret, undefined);
+  assert.deepEqual(own.players[s].perks, [drew(own).card]);
 });

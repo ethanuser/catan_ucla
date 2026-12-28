@@ -2,7 +2,7 @@
 // waiting on people. Bots only use what a player at the table could know, never hidden hands.
 import {
   RES, COST, LIMIT, geoOf, total, has, pips, count, spots, canDorm, canRob, victimsAt, rate,
-  waiting, handSize, openPoints, canBuildSomething,
+  waiting, handSize, openPoints, canBuildSomething, costOf, handLimit, guardsOf, allGuards, rivals, PROGRAMS, PROGRAM_COST, PERK_LIMIT, perkBlocked,
 } from "./engine.js";
 
 // How well bots play. fuzz blurs their judgment of what a corner or a plan is worth. offers: trades they
@@ -29,7 +29,7 @@ const WORTH = { coffee: 1, spirit: 1, swipes: 0.95, books: 1.1, research: 1.1 };
 function income(g, seat) {
   const out = Object.fromEntries(RES.map((r) => [r, 0])), geo = geoOf(g);
   for (const [n, b] of Object.entries(g.buildings)) {
-    if (b.s !== seat) continue;
+    if (b.s !== seat || b.paint) continue;
     for (const h of geo.nodes[n].hexes) {
       const { res, num } = g.hexes[h];
       if (num) out[res] += pips(num) * b.l * (h === g.robber ? 0.5 : 1);
@@ -106,7 +106,16 @@ function plan(g, seat) {
       }
     }
   }
-  if (g.deck.length) push({ type: "buy", cost: COST.card, v: 7 + (have.dorm === LIMIT.dorm ? 2 : 0) });
+  if (g.deck.length) push({ type: "buy", cost: costOf(g, seat, "card"), v: 7 + (have.dorm === LIMIT.dorm ? 2 : 0) });
+  if (g.rivalry) {
+    for (const n of spots.scrub(g, seat)) push({ type: "scrub", node: n, cost: COST.scrub, v: 9 + nodeValue(g, seat, n, inc) * 0.5 * g.buildings[n].l });
+    // Guards are worth it when game day is near, the campus is short of them, and we would be among those who posted fewest.
+    const short = rivals(g) - allGuards(g), post = spots.guard(g, seat).sort((a, b) => g.buildings[b].l - g.buildings[a].l)[0], n = g.players.length;
+    const mine = guardsOf(g, seat), fewest = g.players.every((_, i) => i === seat || guardsOf(g, i) >= mine);
+    if (post !== undefined && short > 0 && g.rivalry.left <= n * (S.naive ? 1.5 : 3)) push({ type: "guard", node: post, cost: costOf(g, seat, "guard"), v: fewest ? 17 : 11 });
+    const vet = spots.senior(g, seat)[0];
+    if (vet !== undefined && short > 0 && g.rivalry.left <= n) push({ type: "senior", node: vet, cost: COST.senior, v: 11 });
+  }
   // Chasing the longest walk is worth it when it is close.
   const holder = g.longest, toBeat = holder < 0 ? 4 : g.players[holder].walk;
   if (holder !== seat && p.walk >= 3 && toBeat - p.walk <= 1 && have.walk < LIMIT.walk) {
@@ -148,7 +157,7 @@ function robberMove(g, seat) {
     let v = victimsAt(g, i, seat).length ? 2 : 0;
     for (const n of geo.hexes[i].nodes) {
       const b = g.buildings[n];
-      if (!b) continue;
+      if (!b || b.guard || b.paint) continue;
       const hurt = pips(h.num) * b.l;
       v += b.s === seat ? -3 * hurt : hurt * (0.5 + (S.naive ? 0 : openPoints(g, b.s) / 5)); // beginners don't notice who is ahead
     }
@@ -207,14 +216,14 @@ function bankMove(g, seat, goal) {
   const spare = RES.map((r) => ({ r, x: p.hand[r] - (goal.cost[r] || 0), k: rate(g, seat, r) })).filter((s) => s.x >= s.k);
   if (!spare.length) return null;
   const swaps = spare.reduce((n, s) => n + Math.floor(s.x / s.k), 0);
-  if (swaps < total(miss) && total(p.hand) <= 7) return null; // it wouldn't get us there yet
+  if (swaps < total(miss) && total(p.hand) <= handLimit(g, seat)) return null; // it wouldn't get us there yet
   spare.sort((a, b) => a.k - b.k || b.x - a.x);
   return { type: "bank", give: spare[0].r, get: need[0] };
 }
 
 function offerMove(g, seat, goal) {
   if (g.offered >= S.offers) return null;
-  const p = g.players[seat], miss = lacking(p.hand, goal.cost), need = RES.filter((r) => miss[r]);
+  const p = g.players[seat], miss = lacking(p.hand, goal.cost), need = RES.filter((r) => miss[r] && g.players.some((q, i) => i !== seat && q.hand[r])); // asking for what nobody has is refused
   if (!need.length || total(miss) > 2) return null;
   const spare = RES.filter((r) => p.hand[r] > (goal.cost[r] || 0)).sort((a, b) => p.hand[b] - p.hand[a]);
   if (!spare.length) return null;
@@ -258,28 +267,51 @@ function mainMove(g, seat) {
     if (Object.values(mine.to).includes("wait")) return null; // someone is still thinking
     return { type: "cancel", id: mine.id };
   }
-  const goals = plan(g, seat), p = g.players[seat], top = goals[0];
-  const card = cardMove(g, seat, goals);
+  const p = g.players[seat], grow = programMove(g, seat);
+  if (grow) return grow;
+  const goals = plan(g, seat), top = goals[0], limit = handLimit(g, seat);
+  const card = cardMove(g, seat, goals) || perkMove(g, seat, goals);
   if (card) return card;
   if (top) {
-    const build = buildMove(goals, p);
+    const build = buildMove(goals, p, limit);
     if (build) return build;
-    if (S.lazy && total(p.hand) <= 7 && hunch(g, seat, 3000) < S.lazy) return { type: "end" };
+    if (S.lazy && total(p.hand) <= limit && hunch(g, seat, 3000) < S.lazy) return { type: "end" };
     const swap = offerMove(g, seat, top) || bankMove(g, seat, top);
     if (swap) return swap;
     // Holding too many cards invites the Trojan, so settle for a lesser goal.
-    if (total(p.hand) > 7) for (const x of goals.slice(1, 4)) { const s = bankMove(g, seat, x); if (s) return s; }
+    if (total(p.hand) > limit) for (const x of goals.slice(1, 4)) { const s = bankMove(g, seat, x); if (s) return s; }
   }
   return { type: "end" };
 }
 
+// Buzz has no other use, so spend it: finish the program that is furthest along, starting with the one that suits us.
+function programMove(g, seat) {
+  const p = g.players[seat];
+  if (!g.rivalry) return null;
+  const name = PROGRAMS.filter((k) => p.programs[k] < 3).sort((a, b) => p.programs[b] - p.programs[a] || hunch(g, seat, 4000 + PROGRAMS.indexOf(a)) - hunch(g, seat, 4000 + PROGRAMS.indexOf(b)))[0];
+  return name && p.buzz >= PROGRAM_COST[p.programs[name]] ? { type: "program", name } : null;
+}
+
+// Perk cards: play one as soon as it does some good, and never sit on a full hand.
+function perkMove(g, seat, goals) {
+  const p = g.players[seat], perks = p.perks || [], full = perks.length >= PERK_LIMIT, miss = goals[0] ? total(lacking(p.hand, goals[0].cost)) : 0;
+  const good = {
+    hours: () => miss > 0, tailgate: () => miss > 0, credit: () => true, curve: () => true,
+    walkon: () => rivals(g) > allGuards(g), mural: () => spots.scrub(g, seat).length > 0, mic: () => goals.some((x) => x.type === "walk"),
+    crowd: () => geoOf(g).hexes[g.robber].nodes.some((n) => g.buildings[n]?.s === seat && !g.buildings[n].guard),
+    rush: () => miss > 0 && RES.some((r) => p.hand[r] - (goals[0].cost[r] || 0) >= 2),
+  };
+  const card = perks.find((c) => !perkBlocked(g, seat, c) && (full || good[c]()));
+  return card ? { type: "perk", card } : null;
+}
+
 // Build the top goal, or something else that doesn't use up what the top goal needs.
-function buildMove(goals, p) {
+function buildMove(goals, p, limit = 7) {
   const top = goals[0];
   for (const x of goals) {
     if (!has(p.hand, x.cost)) continue;
     const clash = x !== top && RES.some((r) => x.cost[r] && top.cost[r] && p.hand[r] - x.cost[r] < top.cost[r]);
-    if (clash && total(p.hand) <= 7) continue;
+    if (clash && total(p.hand) <= limit) continue;
     return x.type === "buy" ? { type: "buy" } : x.type === "walk" ? { type: "walk", edge: x.edge } : { type: x.type, node: x.node };
   }
   return null;

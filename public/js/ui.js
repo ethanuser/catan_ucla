@@ -10,7 +10,7 @@ const listen = (el, type, fn) => { // one listener per type, so paint() can swap
   if (!(type in el._on)) el.addEventListener(type, (e) => el._on[type]?.(e));
   el._on[type] = fn;
 };
-const flat = (kids) => kids.flat(3).filter((x) => x !== null && x !== undefined && x !== false);
+const flat = (kids) => kids.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false);
 
 // h("button.btn", { onclick }, "text", node, [nodes])
 export function h(tag, props = {}, ...kids) {

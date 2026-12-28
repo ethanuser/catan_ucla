@@ -9,9 +9,13 @@ export const SIZES = {
   S: { rows: [3, 4, 5, 4, 3], ports: 9, seats: 4 },
   M: { rows: [3, 4, 5, 6, 5, 4, 3], ports: 11, seats: 6 },
   L: { rows: [5, 6, 7, 8, 7, 6, 5], ports: 13, seats: 8 },
+  XL: { rows: [5, 6, 7, 8, 9, 8, 7, 6, 5], ports: 15, seats: 8 },
 };
 
-export const sizeFor = (players) => (players <= 4 ? "S" : players <= 6 ? "M" : "L");
+// The board for this many players, or a larger one if the host asks for it.
+const ORDER = Object.keys(SIZES);
+export const sizeFor = (players, want) => ORDER[Math.max(players <= 4 ? 0 : players <= 6 ? 1 : 2, ORDER.indexOf(want))];
+export const hexCount = (size) => SIZES[size].rows.reduce((a, b) => a + b, 0);
 
 const cache = {};
 

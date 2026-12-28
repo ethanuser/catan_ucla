@@ -62,6 +62,12 @@ export const pieceArt = {
     <path d="M-12-6 0-14 12-6" fill="${c}" stroke="${EDGE}" stroke-width="2.600" stroke-linejoin="round"/>
     <path d="M-24-14h12M12-15h12" stroke="${EDGE}" stroke-width="2"/>
     <path d="M-5 19V8a5 5 0 0 1 10 0v11ZM-20-8h4v7h-4zM16-9h4v7h-4zM-20 5h4v6h-4zM16 5h4v6h-4z" fill="${EDGE}" fill-opacity=".78"/>`,
+  guard: (c) => `<path class="shade" d="M0 20C-11 15-16 8-16-2v-12L0-20l16 6v12C16 8 11 15 0 20Z" transform="translate(2 3)"/>
+    <path d="M0 20C-11 15-16 8-16-2v-12L0-20l16 6v12C16 8 11 15 0 20Z" fill="${c}" stroke="${EDGE}" stroke-width="2.600"/>
+    <path d="M0 13C-7 10-10 5-10-1v-8L0-13l10 4v8C10 5 7 10 0 13Z" fill="#fff" fill-opacity=".92"/><g fill="${EDGE}"><circle cx="-5" cy="-3" r="2.300"/><circle cx="0" cy="-5.500" r="2.300"/><circle cx="5" cy="-3" r="2.300"/><path d="M0-1c3 0 5 3 5 5s-2 2.500-5 2.500S-5 6-5 4s2-5 5-5Z"/></g>`,
+  senior: (c) => `${pieceArt.guard(c)}<path d="m0-27 3 6.200 6.800.900-5 4.700 1.300 6.700L0-12.800l-6.100 3.300 1.300-6.700-5-4.700 6.800-.900z" transform="translate(13 12) scale(.92)" fill="#ffd100" stroke="${EDGE}" stroke-width="2.200" stroke-linejoin="round"/>`,
+  scrub: () => `<g transform="translate(-17 -17) scale(1.42)" fill="none" style="stroke: var(--brush, ${EDGE})" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round">${ICONS.brush}</g>`,
+  paint: () => `<g fill="#990000" stroke="#ffc72c" stroke-width="1.600" stroke-linejoin="round"><path d="M-19-9c6-7 13-3 18-6s13-5 18 2c4 6-1 9 1 13s-1 6-3 5-2-6-5-6-2 10-5 10-1-9-5-9-2 13-5.500 13S-10 0-14 0s-3 4-5.500 3-2-8 .500-12Z"/></g>`,
   trojan: () => `<ellipse cx="2" cy="25" rx="19" ry="6" fill="#000" opacity=".4"/>
     <path d="M-15 24c0-14 5-19 15-19s15 5 15 19Z" fill="#990000" stroke="${EDGE}" stroke-width="2.400"/>
     <path d="M-12-2C-12-15-6-20 1-20s12 6 12 15V7l-6 3V0H3v10h-5V0h-6v9l-4-3Z" fill="#ffc72c" stroke="${EDGE}" stroke-width="2.400" stroke-linejoin="round"/>
@@ -211,11 +217,11 @@ export class Board {
   update(g) {
     this.g = g;
     for (const [n, b] of Object.entries(g.buildings)) {
-      const key = `${b.s}${b.l}`;
+      const key = `${b.s}${b.l}${b.senior ? "s" : b.guard ? "g" : ""}${b.paint ? "p" : ""}`, was = this.built[n]?.key?.slice(0, 2);
       if (this.built[n]?.key === key) continue;
       this.built[n]?.el.remove();
       const p = this.geo.nodes[n], el = s("g", { transform: `translate(${p.x * U} ${p.y * U})`, class: "piece" });
-      el.innerHTML = `<g class="size"><g class="pop">${pieceArt[b.l === 2 ? "landmark" : "dorm"](SEAT[g.players[b.s].color].color)}</g></g>`;
+      el.innerHTML = `<g class="size"><g class="${was === `${b.s}${b.l}` ? "" : "pop"}">${pieceArt[b.l === 2 ? "landmark" : "dorm"](SEAT[g.players[b.s].color].color)}</g>${b.paint ? `<g transform="translate(0 ${b.l === 2 ? -5 : -7}) scale(${b.l === 2 ? 0.95 : 0.62})"><g class="splat">${pieceArt.paint()}</g></g>` : ""}${b.guard ? `<g transform="translate(${b.l === 2 ? 22 : 15} -16) scale(.62)"><g class="pop">${pieceArt[b.senior ? "senior" : "guard"](SEAT[g.players[b.s].color].color)}</g></g>` : ""}</g>`;
       this.gBuild.append(el);
       this.built[n] = { key, el };
     }
@@ -278,7 +284,7 @@ export class Board {
       if (kind === "hex") continue;
       for (const id of ids) {
         const { x, y, line } = this.spotAt(kind, id);
-        const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${kind === "landmark" || kind === "victim" ? 30 : 15}"/>`);
+        const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "guard", "senior", "scrub"].includes(kind) ? 30 : 15}"/>`);
         el.addEventListener("click", () => { if (!this.dragged) this.pick(kind, id); });
         this.spotEls[kind + id] = el;
         this.gSpots.append(el);

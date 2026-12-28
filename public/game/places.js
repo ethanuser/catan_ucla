@@ -115,6 +115,17 @@ export const CAMPUS = {
     kelton glenrock strathmore reagan synapse terasaki hershey
       midvale levering medcafe stein biomed botanical
         weyburn innout diddy geffenplay tiverton`),
+  // Nearly every place there is, so the crowded middle of campus is spread out a little.
+  XL: rows(`
+          easton golf anderson northernlights sculpture
+        sunsetrec covel imfield fowler northcampus luvalle
+      hedrick bplate wooden wilson quad royce law
+    saxon rieber drake bruinbear janss powell kaplan murphy
+  veteran deneve tennis pauley eng6 kerckhoff moore musiccafe sororityrow
+    kelton coop fratrow reagan boelter courtsci young p2
+      midvale strathmore medcafe synapse cnsi bombshelter terasaki
+        levering innout lot1 stein biomed botanical
+          weyburn village diddy geffenplay geffenhall`),
 };
 
 /* ---------- the aerial photo ---------- */
@@ -136,4 +147,5 @@ export const MAPS = {
   S: { at: [34.0682, -118.4463], unit: 265 },
   M: { at: [34.0681, -118.4454], unit: 215 },
   L: { at: [34.0688, -118.4460], unit: 191 },
+  XL: { at: [34.069, -118.4462], unit: 170 },
 };

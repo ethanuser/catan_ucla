@@ -1,12 +1,15 @@
 // The page: home, lobby and table. It draws whatever state the server sends and sends back moves.
-import { geoOf, RES, COST, LIMIT, spots, canRob, canAfford, rate, total, has, pips, count, waiting } from "../game/engine.js";
+import { geoOf, RES, LIMIT, spots, canRob, canAfford, rate, total, has, pips, count, waiting, costOf, handLimit, guardsOf, allGuards, rivals, weekOf, PROGRAMS, PROGRAM_COST, perkBlocked } from "../game/engine.js";
 import { PLACES, CAMPUS } from "../game/places.js";
-import { sizeFor } from "../game/board.js";
-import { RESOURCE, PIECE, CARDS, HONOR, AWARD, SEAT, SHOUTS, ICONS } from "../game/theme.js";
+import { sizeFor, hexCount, SIZES } from "../game/board.js";
+import { RESOURCE, PIECE, PROGRAM, PERK, CARDS, HONOR, AWARD, SEAT, SHOUTS, ICONS } from "../game/theme.js";
 import { PHOTOS } from "../game/photos.js";
 import { connect, newRoom } from "./net.js";
 import { Board, aerialCrop, preview, loadPhotos, pieceArt } from "./board.js";
 import { $, h, paint, ico, icon, dialog, plural } from "./ui.js";
+import { art, chip, picture, rich, useColor } from "./art.js";
+import { toggleRules, rulesWindow } from "./rules.js";
+import { PAGES, page, summary } from "./stats.js";
 import * as sound from "./sound.js";
 
 const { Kit } = window;
@@ -28,6 +31,7 @@ let mode = null;     // what you're placing: "walk", "dorm", "landmark"
 let draft = null;    // trade being put together
 let sheet = null;    // open dialog, with .kind
 let lastEvent = 0, quick = 0;
+let offered = null; // the offer you just sent, put back in the trade window if it is refused
 let made = false;   // you just made this room, so it takes your settings
 
 const me = () => S.you;
@@ -41,6 +45,25 @@ const resIcon = (r, cls = "") => h("span.res", { class: `${r} ${cls}`, html: ico
 const cardsRow = (cards) => h("span.cardsrow", {}, RES.filter((r) => cards[r]).map((r) => h("span.rescount", {}, cards[r] > 1 ? `${cards[r]}` : null, resIcon(r))));
 const who = (i) => h("b.who", { style: { "--c": seatColor(i).color } }, i === me() ? "You" : S.seats[i].name);
 const avatar = (i) => h("span.avatar", { style: { "--c": seatColor(i).color, "--ink": seatColor(i).ink } }, S.seats[i].bot || S.seats[i].away ? ico("bot") : S.seats[i].name[0].toUpperCase());
+
+/* ---------- tooltips show the card they talk about ---------- */
+
+// "Coffee", "4 Coffee", "Dorm" or a player's name gets its card, piece or color in front. Anything else stays plain text.
+Kit.tipPart = (t) => {
+  const [, , name] = t.match(/^(\d+ )?(.+)$/) || [], pic = picture(name);
+  if (pic) return h("span.tip-part", {}, pic, t);
+  const i = S ? S.seats.findIndex((x) => t === x.name || t.startsWith(x.name + ":")) : -1;
+  if (i >= 0) return h("span.tip-part", {}, h("i.tip-seat", { style: { "--c": seatColor(i).color } }), t);
+  const parts = rich(t);
+  return parts === t ? null : h("span", {}, parts);
+};
+
+/* ---------- everything that pulses keeps one beat ---------- */
+
+// An animation starts when its element appears, so two of them drift apart. Counting both from the page's own start lines them up.
+document.addEventListener("animationstart", (e) => {
+  for (const a of e.target.getAnimations?.() || []) if (a.startTime && a.effect.getTiming().iterations === Infinity) a.startTime = 0;
+}, true);
 
 /* ---------- the menu in the top left corner of every screen ---------- */
 
@@ -96,7 +119,7 @@ document.addEventListener("fullscreenchange", () => { // the button shows which 
 function rail(where) {
   const b = (name, title, onclick, more) => h("button.icon-btn", { title, onclick, html: icon(name), ...more });
   const el = h("nav.rail", { "aria-label": "Menu" }, gear,
-    b("rulebook", "How to play (?)", rules),
+    b("rulebook", "How to play (?)", showRules),
     document.fullscreenEnabled && fullButton(),
     where === "table" && [b("center", "Center the board (C)", () => board.fit()), b("link", `Copy invite link\nRoom\t${S.code}`, (e) => copyInvite(e.currentTarget))],
     h("button.icon-btn", { "data-theme-toggle": true, "data-key": "D" }),
@@ -161,7 +184,7 @@ function enter(code) {
   S = null; lob = null; lastEvent = 0;
   net = connect(code, store.name || "Bruin", {
     onState: receive,
-    onError: (m) => { Kit.toast(m, "warn"); Kit.play("limit"); if (ui) setSpots(); }, // offer the spots again after a refused move
+    onError: (m) => { Kit.toast(m, "warn"); Kit.play("limit"); if (ui) { if (offered && !draft) openTrade(offered); offered = null; setSpots(); } }, // offer the spots again after a refused move
     onStatus: (on) => document.documentElement.toggleAttribute("data-offline", !on),
     onGone: () => { history.replaceState(null, "", location.pathname + location.search); home("That room doesn't exist or has expired."); },
   });
@@ -169,11 +192,17 @@ function enter(code) {
 
 /* ---------- state arrives ---------- */
 
+let colored = null; // the room that already knows your color
 function receive(next) {
   const was = S;
   S = next;
   S.at = performance.now();
   if (made && S.seats[me()]?.host) { made = false; if (S.opts.bots !== store.opt("bots", "medium")) setSkill(store.opt("bots", "medium")); }
+  if (me() >= 0 && !G() && colored !== S.code) { // your color from last time, unless another person has it
+    colored = S.code;
+    const c = store.opt("color", null);
+    if (c !== null && SEAT[c] && c !== S.seats[me()].color && !S.seats.some((s) => !s.bot && s.color === c)) net.send({ t: "me", color: c });
+  }
   if (quick && me() >= 0 && !G() && S.seats[me()].host) {
     const n = quick; quick = 0;
     for (let i = 0; i < n; i++) net.send({ t: "bot" });
@@ -234,8 +263,6 @@ function chatPanel(folds) {
 
 /* ---------- lobby ---------- */
 
-const HEXES = { S: 19, M: 30, L: 44 };
-
 function lobby() {
   if (!lob) {
     sound.load();
@@ -264,7 +291,7 @@ function lobbySeats() {
   const seat = (s, i) => {
     const c = SEAT[s.color], mine = i === me();
     return h("li.seat", { class: s.on ? "" : "off" },
-      h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, title: mine ? "Change color" : c.name, disabled: !mine, "data-k": mine && "color", onclick: (e) => colors(e.currentTarget) }, s.bot ? ico("bot") : s.name[0].toUpperCase()),
+      h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, title: mine ? "Change color" : c.name, disabled: !mine, "data-k": mine && "color", onclick: (e) => colors(e.currentTarget) }, s.bot ? ico("bot") : s.name[0].toUpperCase(), mine && h("span.color-edit", {}, ico("palette"))),
       mine ? h("input.seat-name", { value: s.name, maxlength: 16, "aria-label": "Your name", onchange: (e) => { store.name = e.target.value.trim() || store.name; net.send({ t: "me", name: e.target.value }); } })
         : h("span.seat-name", {}, s.name),
       s.host && h("span.seat-tag", { "data-tip": "Host" }, ico("crown")),
@@ -277,7 +304,7 @@ function lobbySeats() {
 }
 
 function lobbyRoom() {
-  const host = S.seats[me()]?.host, o = S.opts, n = S.seats.length, size = sizeFor(Math.max(2, n));
+  const host = S.seats[me()]?.host, o = S.opts, n = S.seats.length, size = sizeFor(Math.max(2, n), o.size), least = sizeFor(Math.max(2, n));
   const set = (opts) => net.send({ t: "opts", opts });
   const pic = (places) => h("div.map-pic", {}, preview(size, places));
   const maps = (lob.maps[size] ??= { campus: pic(CAMPUS[size]), shuffle: pic(CAMPUS[size].map((_, i, all) => all[(i * 7 + 3) % all.length])) });
@@ -295,31 +322,34 @@ function lobbyRoom() {
     h("div.invite", {}, h("input.input", { readonly: true, "data-k": "link", value: inviteLink(), "aria-label": "Invite link", onfocus: (e) => e.target.select() }),
       h("button.btn.primary", { "data-k": "copy", onclick: (e) => copyInvite(e.currentTarget) }, ico("copy"), "Copy")),
     h("div.lobby-opts", {},
-      h("h3", {}, "Map", h("small.muted", {}, `${HEXES[size]} hexes for ${n < 5 ? "2 to 4" : n < 7 ? "5 or 6" : "7 or 8"}`)),
+      h("h3", {}, "Map", h("small.muted", {}, `${hexCount(size)} hexes`)),
       h("div.tiles", {},
-        tile("campus", o.map === "campus", "Campus", "Every place where it really is", maps.campus, () => set({ map: "campus" })),
+        tile("campus", o.map === "campus", "Campus", size === "XL" ? "Every place close to where it really is" : "Every place where it really is", maps.campus, () => set({ map: "campus" })),
         tile("shuffle", o.map === "shuffle", "Shuffled", "Places dealt out at random", maps.shuffle, () => set({ map: "shuffle" }))),
+      row("map", "Map size", "How many hexes. More room, longer game", seg("Map size", Object.keys(SIZES).filter((k) => hexCount(k) >= hexCount(least)).map((k) => ({ value: k, label: String(hexCount(k)) })), size, (v) => set({ size: v === least ? "auto" : v }))),
       h("h3", {}, "Rules"),
       h("div.tiles", {},
+        tile("rivalry", !!o.rivalry, "Rivalry Week", "The expansion: grow campus programs, and guard the Bruin Bear together", ico("shield"), () => set({ rivalry: !o.rivalry })),
         tile("clap", !!o.clap, "8-Clap", "Roll an 8 and you take a bonus Spirit", ico("clap"), () => set({ clap: !o.clap })),
         tile("friendly", !!o.friendly, "Friendly Trojan", "The Trojan can't hit anyone still on 2 points", ico("helmet"), () => set({ friendly: !o.friendly })),
         n >= 5 && tile("passing", !!o.passing, "Passing period", "Ask to build at the end of someone else's turn", ico("hand"), () => set({ passing: !o.passing }))),
       S.seats.some((s) => s.bot) && row("bot", "Bot skill", "The host can change this during the game too, in Settings", seg("Bot skill", LEVELS, o.bots || "medium", setSkill)),
-      row("trophy", "Points to graduate", "First to this many on their own turn wins", h("div.stepper", {}, step(-1, "Fewer", o.points <= 6), h("b", {}, o.points), step(1, "More", o.points >= 14))),
+      row("trophy", "Points to graduate", "First to this many on their own turn wins", h("div.stepper", {}, step(-1, "Fewer", o.points <= 6), h("b", {}, o.points), step(1, "More", o.points >= 18))),
       row("clock", "Turn timer", "When it runs out, the turn ends by itself", seg("Timer", [{ value: "0", label: "Off" }, { value: "45", label: "45s" }, { value: "90", label: "90s" }, { value: "150", label: "150s" }], o.timer, (v) => set({ timer: Number(v) })))),
     h("footer.lobby-start", {}, host
-      ? h("button.btn.primary.big", { "data-k": "start", disabled: n < 2, onclick: () => net.send({ t: "start" }) }, ico("play"), n < 2 ? "Add a bot or a friend" : "Start game")
+      ? h("button.btn.primary.big", { "data-k": "start", class: n > 1 ? "pulse" : "", disabled: n < 2, onclick: () => net.send({ t: "start" }) }, ico("play"), n < 2 ? "Add a bot or a friend" : "Start game")
       : h("p.muted.wait", {}, `Waiting for ${S.seats.find((s) => s.host)?.name || "the host"} to start`)));
 }
 
 function colors(at) {
   const pop = h("div.seat-colors.panel", {}, SEAT.map((c, i) => {
-    const taken = S.seats.find((s) => s.color === i && !s.bot);
-    return h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, title: taken ? `${c.name}: ${taken.name}` : c.name, disabled: !!taken, onclick: () => { pop.remove(); net.send({ t: "me", color: i }); } });
+    const has = S.seats.find((s) => s.color === i), mine = has === S.seats[me()], taken = has && !has.bot && !mine;
+    return h("button.seat-color", { style: { "--c": c.color, "--ink": c.ink }, "aria-pressed": String(mine), "aria-label": c.name, "data-tip": taken ? `${c.name}\n${has.name} has it` : has?.bot ? `${c.name}\n${has.name} swaps with you` : c.name, disabled: taken,
+      onclick: () => { pop.remove(); store.setOpt("color", i); net.send({ t: "me", color: i }); } }, mine ? ico("check") : taken ? has.name[0].toUpperCase() : has?.bot ? ico("bot") : null);
   }));
   const r = at.getBoundingClientRect();
-  Object.assign(pop.style, { left: r.left + "px", top: r.bottom + 6 + "px" });
   document.body.append(pop);
+  Object.assign(pop.style, { left: Math.max(6, Math.min(innerWidth - pop.offsetWidth - 6, r.left)) + "px", top: Math.min(innerHeight - pop.offsetHeight - 6, r.bottom + 6) + "px" });
   setTimeout(() => document.addEventListener("pointerdown", (e) => { if (!pop.contains(e.target)) pop.remove(); }, { once: true }), 0);
 }
 
@@ -331,14 +361,14 @@ function table() {
   ui = {
     at: {},
     stage: h("div.stage"), offers: h("div.offers"), place: h("div.placecard.panel", { hidden: true }),
-    feed: h("div.feed", { role: "log", "aria-live": "polite", "aria-label": "Game log" }), chat: chatPanel(true), bank: h("div.bank.panel"), players: h("ul.players"),
+    feed: h("div.feed", { role: "log", "aria-live": "polite", "aria-label": "Game log" }), chat: chatPanel(true), bank: h("div.bank.panel"), track: h("div.track", { hidden: true }), extra: h("div.extra", { hidden: true }), players: h("ul.players"),
     tip: h("div.lesson.panel", { hidden: true }), trade: h("div.trade"), dice: h("button.dice", { onclick: () => act("roll") }), status: h("div.status.panel"), timer: h("div.timer.panel", { "data-tip": "Time left" }),
     hand: h("div.hand.panel"), actions: h("div.actions"),
   };
   ui.side = h("aside.side", {}, h("section.history.panel", {}, ui.feed), ui.chat.el, ui.bank, ui.players);
-  mount("table", ui.stage, rail("table"), ui.offers, ui.place, ui.side,
+  mount("table", ui.stage, rail("table"), ui.track, ui.offers, ui.place, ui.side,
     h("footer.dock", {},
-      ui.top = h("div.dock-top", {}, h("div.dock-left", {}, ui.tip, ui.trade), h("div.dock-right", {}, ui.dice, h("div.status-row", {}, ui.status, ui.timer))),
+      ui.top = h("div.dock-top", {}, h("div.dock-left", {}, ui.tip, ui.trade), h("div.dock-right", {}, ui.dice, h("div.status-row", {}, ui.extra, ui.status, ui.timer))),
       h("div.dock-row", {}, ui.hand, ui.actions)));
   board = new Board(ui.stage, {
     onSpot, confirm: () => show.confirm, onPick: () => drawStatus(),
@@ -351,20 +381,24 @@ function table() {
 }
 
 function layout() { // keep the board clear of the panels
-  const high = (el) => el?.offsetHeight || 0, small = narrow(), dock = high($(".dock-row")) + high($(".dock-right .status-row"));
-  document.documentElement.style.setProperty("--players-h", high(ui.players) + "px");
+  const high = (el) => el?.offsetHeight || 0, small = narrow(), list = high(ui.players), top = list + (small && high(ui.track) ? high(ui.track) + 6 : 0), dock = high($(".dock-row")) + high(ui.status);
+  document.documentElement.style.setProperty("--list-h", list + "px");
+  document.documentElement.style.setProperty("--row-h", high($(".dock-row")) + "px");
+  document.documentElement.style.setProperty("--players-h", top + "px");
   document.documentElement.style.setProperty("--dock-h", dock + 28 + "px");
-  const pad = small ? { top: 62 + high(ui.players), right: 4, bottom: dock + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: dock + 22, left: 56 };
+  const pad = small ? { top: 62 + top, right: 4, bottom: dock + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: dock + 22, left: ui.track.hidden ? 56 : 92 };
   if (JSON.stringify(pad) !== JSON.stringify(board.pad)) { board.pad = pad; if (!board.moved) board.fit(false); }
 }
 
 async function update() {
   const g = G(), b = board;
   if (mode && !canBuild()) mode = null;
+  if (me() >= 0) useColor(seatColor(me()).color);
   if (ui.phase !== g.phase) { ui.phase = g.phase; ui.phaseAt = performance.now(); } // Roll becomes End turn, so a double click mustn't end it
   if (draft && (g.phase !== "main" || me() < 0)) draft = null;
   if (draft) fitDraft();
-  drawPlayers(); drawBank(); drawStatus(); drawDice(); drawOffers(); drawHand(); drawActions(); drawTrade(); drawTip();
+  if (offered && g.offers.some((o) => o.from === me())) offered = null;
+  drawPlayers(); drawBank(); drawRivalry(); drawStatus(); drawDice(); drawOffers(); drawHand(); drawActions(); drawTrade(); drawTip();
   layout();
   await b.setup(g);
   if (b !== board) return;
@@ -381,23 +415,82 @@ const mini = (cls, name, n, tip) => h("span.mini", { class: cls, "data-tip": tip
 function drawPlayers() {
   const g = G(), wait = waiting(g), n = g.players.length;
   const order = me() < 0 ? g.players.map((_, i) => i) : g.players.map((_, k) => (me() + 1 + k) % n); // turn order, you at the bottom
+  const next = nextUp(g);
   ui.players.classList.toggle("tight", n > 4);
+  ui.players.classList.toggle("riv", !!g.rivalry);
   paint(ui.players, ...order.map((i) => {
     const p = g.players[i], s = S.seats[i], c = seatColor(i);
-    const stat = (name, v, tip, on) => h("span.stat", { class: on ? "on" : v ? "" : "zero", "data-tip": tip }, ico(name), v);
+    const stat = (area, name, v, tip, on) => h("span.stat", { class: `${area} ${on ? "on" : v ? "" : "zero"}`, "data-tip": tip }, ico(name), v);
     const rob = g.phase === "steal" && myTurn() && g.victims.includes(i);
-    return h("li.player.panel", { onclick: rob ? () => act("steal", { from: i }) : null, "data-tip": rob ? `Take a card from ${s.name}` : null, "data-k": `seat${i}`, "data-seat": i, class: `${rob ? "pulse rob" : g.phase !== "over" && g.turn !== i && !wait.includes(i) ? "rest" : ""} ${g.turn === i && g.phase !== "over" ? "turn" : ""} ${wait.includes(i) ? "wait" : ""} ${i === me() ? "me" : ""} ${s.on ? "" : "off"}`, style: { "--c": c.color, "--ink": c.ink } },
+    return h("li.player.panel", { onclick: rob ? () => act("steal", { from: i }) : null, "data-tip": rob ? `Take a card from ${s.name}` : null, "data-k": `seat${i}`, "data-seat": i, class: `${rob ? "pulse rob" : g.phase !== "over" && g.turn !== i && !wait.includes(i) ? "rest" : ""} ${g.turn === i && g.phase !== "over" ? "turn" : ""} ${wait.includes(i) ? "wait" : ""} ${i === me() ? "me" : ""} ${s.on ? "" : "off"} ${i === next ? "next" : ""}`, style: { "--c": c.color, "--ink": c.ink } },
       h("span.pname", { "data-clip": true, title: s.name }, s.name),
       h("span.face", {}, avatar(i), h("span.points", { "data-tip": i === me() && p.honors?.length ? `${plural(p.points, "point")}, ${p.honors.length} hidden from others` : plural(p.points, "point") }, p.points)),
-      mini(`back ${p.handN > 7 ? "over" : ""}`, "cards", p.handN, `${plural(p.handN, "resource card")}${p.handN > 7 ? "\nOver 7: loses half on a 7" : ""}`),
-      mini("deck", "idcard", p.cardsN, plural(p.cardsN, "BruinCard")),
-      stat("paw", p.joes, `${plural(p.joes, "Joe Bruin")} played${g.den === i ? "\nHolds The Den, 2 points" : ""}`, g.den === i),
-      stat("walk", p.walk, `Longest walk: ${p.walk}${g.longest === i ? "\nLongest Bruin Walk, 2 points" : ""}`, g.longest === i),
+      mini(`back at-a ${p.handN > handLimit(g, i) ? "over" : ""}`, "cards", p.handN, `${plural(p.handN, "resource card")}${p.handN > handLimit(g, i) ? `\nOver ${handLimit(g, i)}: loses half on a 7` : ""}`),
+      mini("deck at-b", "idcard", p.cardsN, plural(p.cardsN, "BruinCard")),
+      g.rivalry && mini("perk at-p", "cards", p.perksN, plural(p.perksN, "perk card")),
+      g.rivalry && h("span.at-g", { "data-tip": `${progTip(p)}\nGuards\t${guardsOf(g, i)}\nBear Defender pins\t${p.pins}` }, progGrid(p)),
+      stat("at-c", "paw", p.joes, `${plural(p.joes, "Joe Bruin")} played${g.den === i ? "\nHolds The Den, 2 points" : ""}`, g.den === i),
+      stat("at-d", "walk", p.walk, `Longest walk: ${p.walk}${g.longest === i ? "\nLongest Bruin Walk, 2 points" : ""}`, g.longest === i),
+      i === next && h("span.next-tag", { "data-tip": "Plays next. Turns go down the list, then back to the top" }, "Next"),
       p.raised && h("span.flag", { "data-tip": "Wants to build in the passing period" }, ico("hand")),
       s.away && h("span.flag", { "data-tip": "Disconnected, a bot is playing" }, ico("clock")),
       me() < 0 && s.bot && h("button.btn.sm", { onclick: () => net.send({ t: "claim", id: s.id, name: store.name }) }, "Take seat"));
   }));
 }
+
+// Whose turn comes after this one. The opening goes round once and then back.
+function nextUp(g) {
+  const n = g.players.length;
+  if (g.phase === "over") return -1;
+  if (g.phase !== "setup") return (g.turn + 1) % n;
+  const i = g.setup.i + 1;
+  return i >= 2 * n ? g.first : (g.first + (i < n ? i : 2 * n - 1 - i)) % n;
+}
+
+/* ---------- Rivalry Week: the countdown to game day, your programs, guards and paint ---------- */
+
+const TOOL_TIP = { guard: "Keeps the Trojan out of one building, and counts on game day", senior: "Promote a guard: counts for 1 more, and stays on after game day", scrub: "Cleans the paint off, so it pays again" };
+let menu = null; // which of the two buttons above the action bar is open: "guards" or "programs"
+const TOOLS = ["guard", "senior", "scrub"], STEPS = 7;
+const progGrid = (p) => h("span.prog-grid", {}, [2, 1, 0].flatMap((l) => PROGRAMS.map((k) => h("i", { class: `${k} ${p.programs[k] > l ? "on" : ""}` }))));
+const progTip = (p) => PROGRAMS.map((k) => `${PROGRAM[k].name}\t${p.programs[k]} of 3`).join("\n");
+const growable = (g, p, k) => myTurn() && g.phase === "main" && p.programs[k] < 3 && p.buzz >= PROGRAM_COST[p.programs[k]];
+const usable = (g, kind) => canBuild() && !g.freeWalks && canAfford(g, me(), kind) && spots[kind](g, me()).length > 0;
+
+function drawRivalry() {
+  const g = G(), R = g.rivalry, p = g.players[me()];
+  ui.track.hidden = !R; ui.extra.hidden = !R || !p;
+  if (!R) return;
+  const have = allGuards(g), need = rivals(g), all = weekOf(g.players.length), safe = have >= need, at = Math.min(STEPS - 1, Math.floor((1 - R.left / all) * STEPS));
+  // The rivals walk down the left edge. The last step is game day.
+  ui.track.dataset.tip = `Game day in\t${plural(R.left, "turn")}\nRivals coming\t${need}\nGuards posted\t${have}\n${g.players.map((_, i) => `${S.seats[i].name}\t${guardsOf(g, i)}`).join("\n")}`;
+  ui.track.className = `track ${safe ? "safe" : ""} ${R.left <= g.players.length ? "soon" : ""}`;
+  paint(ui.track, Array.from({ length: STEPS }, (_, i) => h("span.step", { class: i === at ? "at" : i < at ? "past" : "" }, h("i"), i === at && h("span.versus", {}, h("span.raid", {}, art("trojan"), h("b", {}, need)), h("span.held", {}, ico("shield"), h("b", {}, have))))),
+    h("span.step.goal", {}, h("i"), h("b", {}, R.left)));
+  if (!p) return;
+  const placing = TOOLS.includes(mode), painted = spots.scrub(g, me()).length > 0;
+  const tool = (kind) => {
+    const cost = costOf(g, me(), kind), why = !spots[kind](g, me()).length ? { guard: "All your buildings are guarded", senior: "Post a guard first", scrub: "Nothing of yours is painted" }[kind] : !canAfford(g, me(), kind) ? "Not enough cards" : "", can = usable(g, kind);
+    return h("button.build", { "data-k": kind, class: can ? "can" : "", disabled: !can, "aria-label": PIECE[kind].name,
+      "data-tip": `${PIECE[kind].name}\n${Object.entries(cost).filter(([, n]) => n).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${TOOL_TIP[kind]}${why ? `\n${why}` : ""}`,
+      onclick: () => { menu = null; setMode(kind); } }, art(kind), h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, () => h("i", { class: r })))));
+  };
+  const program = (k) => {
+    const x = PROGRAM[k], l = p.programs[k], can = growable(g, p, k);
+    return h("button.build", { "data-k": k, class: `prog ${k} ${can ? "can" : ""}`, disabled: !can, "aria-label": `${x.name}, level ${l}`,
+      "data-tip": `${x.name}\t${l} of 3\n${x.levels.map((t, i) => `${i < l ? "\u2713 " : `${PROGRAM_COST[i]} Buzz: `}${t}`).join("\n")}`, onclick: () => { menu = null; act("program", { name: k }); drawRivalry(); } },
+      ico(x.icon), l < 3 && h("b.left", {}, ico("bolt"), PROGRAM_COST[l]), h("span.levels", {}, [0, 1, 2].map((i) => h("i", { class: i < l ? "on" : "" }))));
+  };
+  const toggle = (k) => { menu = menu === k ? null : k; Kit.play(menu ? "open" : "close"); drawRivalry(); };
+  paint(ui.extra,
+    menu && h("div.pop-row", { "data-k": "pop", role: "group", "aria-label": menu === "guards" ? "Guards" : "Programs" }, (menu === "guards" ? TOOLS.map(tool) : PROGRAMS.map(program))),
+    h("button.build", { "data-k": "guards", class: placing || TOOLS.some((k) => usable(g, k)) ? "can" : "", "aria-pressed": String(placing || menu === "guards"), "aria-label": "Guards",
+      "data-tip": placing ? "Cancel (Esc)" : `Guards (5)\nYours on game day\t${guardsOf(g, me())}${painted ? "\nOne of your buildings is painted" : ""}`, onclick: () => (placing ? setMode(null) : toggle("guards")) },
+      placing ? ico("x") : art("guard"), !placing && h("b.left", { class: painted ? "alert" : "" }, painted ? ico("brush") : guardsOf(g, me()))),
+    h("button.build", { "data-k": "programs", class: PROGRAMS.some((k) => growable(g, p, k)) ? "can" : "", "aria-pressed": String(menu === "programs"), "aria-label": "Programs",
+      "data-tip": `Programs (6)\n${progTip(p)}\nYour Buzz\t${p.buzz}`, onclick: () => toggle("programs") }, progGrid(p)));
+}
+document.addEventListener("pointerdown", (e) => { if (menu && !e.target.closest?.(".extra")) { menu = null; if (ui && G()) drawRivalry(); } });
 
 function drawBank() {
   const g = G(), mine = (r) => (me() < 0 ? "" : `\nYour rate\t${rate(g, me(), r)}:1`);
@@ -423,10 +516,13 @@ function hint() {
     case "over": return [who(g.winner), g.winner === me() ? " graduate!" : " graduates!"];
     default:
       if (!mine) return them("is building and trading");
-      if (g.freeWalks) return `BruinBus: place ${plural(g.freeWalks, "free walk")}`;
-      return mode ? { walk: "Pick a side for your walk", dorm: "Pick a corner for your dorm", landmark: "Pick a dorm to turn into a landmark" }[mode] : "Build, trade, or end your turn";
+      if (g.freeWalks) return `Place ${plural(g.freeWalks, "free walk")}`;
+      return mode ? { walk: "Pick a side for your walk", dorm: "Pick a corner for your dorm", landmark: "Pick a dorm to turn into a landmark", guard: "Pick a building to guard", senior: "Pick a guard to promote", scrub: "Pick a painted building" }[mode] : "Build, trade, or end your turn";
   }
 }
+
+// "Place a dorm" shows the dorm. While you pick a spot the picture is of what you are placing.
+const hintArt = (x) => (mode && myTurn() ? [art(mode), " ", x] : rich(x, { pieces: true }));
 
 function drawStatus() {
   const g = G(), mine = waiting(g).includes(me()), at = g.phase === "over" ? g.winner : g.phase === "passing" ? g.passing.seat : g.turn;
@@ -434,7 +530,7 @@ function drawStatus() {
   ui.status.classList.toggle("mine", mine);
   ui.status.classList.toggle("call", mine && (g.phase !== "main" || !!g.freeWalks || !!mode)); // it grows and shrinks while the game can't go on without you
   paint(ui.status, avatar(at),
-    h("span.hint", {}, board?.picked != null ? "Tap the button to confirm" : hint()), ...(pick || []),
+    h("span.hint", {}, board?.picked != null ? "Tap the button to confirm" : hintArt(hint())), ...(pick || []),
     ...(g.freeWalks && myTurn() ? [h("button.icon-btn.sm", { title: "Skip free walks", onclick: () => act("end"), html: icon("x") })] : []),
     ...(me() < 0 ? [h("span.chip", {}, ico("eye"), "Watching")] : []));
   ui.timer.hidden = S.clock == null;
@@ -467,7 +563,6 @@ const TIPS = {
   main: ["swap", "Trade and build", "Swap with friends or the bank, build what you can pay for, then tap the hourglass."],
   robber: ["trojan", "Move the Trojan", "Its hex stops paying, and you take a card from someone living beside it."],
 };
-const art = (kind, color) => h("span.art-piece", { html: `<svg viewBox="-30 -30 60 60" aria-hidden="true">${pieceArt[kind](color)}</svg>` });
 
 function drawTip() {
   const g = G(), seen = store.opt("tipsSeen", []), step = g.phase === "setup" ? g.setup.step : g.phase;
@@ -477,7 +572,7 @@ function drawTip() {
   ui.tipAt = step;
   const [pic, title, text] = tip;
   ui.tip.replaceChildren(pieceArt[pic] ? art(pic, seatColor(me()).color) : h("span.art-piece", {}, ico(pic)),
-    h("div", {}, h("b", {}, title), h("p", {}, text)),
+    h("div", {}, h("b", {}, title), h("p", {}, rich(text, { pieces: true }))),
     h("button.build.can.lesson-ok", { title: "Got it", onclick: () => { store.setOpt("tipsSeen", [...new Set([...store.opt("tipsSeen", []), step])]); drawTip(); } }, ico("check")));
   Kit.init(ui.tip);
 }
@@ -498,7 +593,7 @@ function drawOffers() {
         asked ? row("want", avatar(o.from), "down", o.give) : row("want", ico("people"), "down", o.want),
         h("div.offer-foot", {}, asked ? row("give", avatar(me()), "up", o.want) : row("give", avatar(o.from), "up", o.give),
         h("div.offer-btns", {}, mine
-          ? [people.map((i) => btn({ yes: "check", no: "x", wait: "hourglass" }[o.to[i]], o.to[i] === "yes", `${S.seats[i].name}: ${{ yes: "yes, tap to trade", no: "no", wait: "thinking" }[o.to[i]]}`, () => act("deal", { id: o.id, with: i }), { call: o.to[i] === "yes", "data-k": `to${i}`, style: { "--c": seatColor(i).color } })),
+          ? [people.map((i) => btn({ yes: "check", no: "x", wait: "hourglass" }[o.to[i]], o.to[i] === "yes", `${S.seats[i].name}: ${{ yes: "yes, tap to trade", no: "no, or doesn't have it", wait: "thinking" }[o.to[i]]}`, () => act("deal", { id: o.id, with: i }), { call: o.to[i] === "yes", "data-k": `to${i}`, style: { "--c": seatColor(i).color } })),
             btn("pencil", true, "Change it", () => openTrade(o)), btn("x", true, "Withdraw", () => act("cancel", { id: o.id }))]
           : asked && [o.from === g.turn && btn("pencil", true, "Counter", () => openTrade({ give: o.want, want: o.give })),
             btn("x", true, "Decline", () => act("answer", { id: o.id, yes: false }), { call: !able }),
@@ -516,20 +611,32 @@ function drawHand() {
   const left = (r) => p.hand[r] - (draft?.give[r] || 0); // cards in your offer leave your hand until you take them back
   for (const el of ui.hand.querySelectorAll("[data-res]")) ui.at[el.dataset.res] = el.getBoundingClientRect(); // where a card was, for when it flies off
   const old = ui.counts || {}, fits = (g.phase === "main" || g.phase === "roll") && myTurn() && !g.played;
-  const card = (cls, name, n, more) => h("button.hcard", { "data-k": name, class: cls, ...more }, ico(name), n > 1 || (n && more["data-res"]) ? h("b", {}, n) : null);
+  const card = (cls, name, n, more) => h("button.hcard", { "data-k": name, class: cls, ...more }, ico(name), n > 1 || (n && (more["data-res"] || cls === "buzzcard")) ? h("b", {}, n) : null);
   paint(ui.hand,
     ...RES.filter((r) => p.hand[r]).map((r) => card(`${r} ${p.hand[r] > (old[r] ?? p.hand[r]) ? "gain" : ""} ${left(r) ? fan(left(r)) : "none"}`, RESOURCE[r].icon, left(r), {
       "data-res": r, disabled: !left(r), "aria-label": `${RESOURCE[r].name}: ${left(r)}`, "data-tip": `${RESOURCE[r].name}\t${p.hand[r]}\nBank rate\t${rate(g, me(), r)}:1`,
       onclick: () => { if (g.phase === "main") startTrade(r); } })),
+    p.buzz > 0 && card("buzzcard", "bolt", p.buzz, { "aria-label": `Buzz: ${p.buzz}`, "data-tip": `Buzz\t${p.buzz}\nEarned each time a landmark pays\nGrows your programs`, onclick: () => { menu = "programs"; drawRivalry(); } }),
     ...Object.keys(CARDS).filter((c) => p.cards[c]).map((c) => {
       const old = p.cards[c] - p.fresh[c], ok = fits && old > 0 && (g.phase === "main" || c === "joe");
       return card(`deck ${ok ? "ok" : "idle"}`, CARDS[c].icon, p.cards[c], { "aria-label": CARDS[c].name, "data-tip": `${CARDS[c].name}\n${CARDS[c].what}${old ? "" : "\nPlayable next turn"}`, onclick: () => cardDialog(c, ok) });
     }),
-    ...p.honors.map((x) => card("honor", "trophy", 1, { "data-k": x, "aria-label": HONOR[x].name, "data-tip": `${HONOR[x].name}\nWorth 1 point, hidden until the end`, onclick: () => cardDialog(x, false) })));
+    ...p.honors.map((x) => card("honor", "trophy", 1, { "data-k": x, "aria-label": HONOR[x].name, "data-tip": `${HONOR[x].name}\nWorth 1 point, hidden until the end`, onclick: () => cardDialog(x, false) })),
+    ...Object.keys(PERK).filter((c) => p.perks?.includes(c)).map((c) => {
+      const n = p.perks.filter((x) => x === c).length, x = PERK[c], why = myTurn() && g.phase === "main" ? perkBlocked(g, me(), c) : "Playable on your turn, after you roll";
+      return card(`perk ${why ? "idle" : "ok"}`, x.icon, n, { "data-k": `perk-${c}`, "aria-label": x.name, "data-tip": `${x.name}\n${x.what}${why ? `\n${why}` : ""}`, onclick: () => perkDialog(c, why) });
+    }));
+  ui.hand.classList.toggle("heavy", total(p.hand) > handLimit(g, me()));
   ui.counts = { ...p.hand };
 }
 
 const missing = (cost) => Object.fromEntries(RES.map((r) => [r, Math.max(0, (cost[r] || 0) - G().players[me()].hand[r])]));
+
+// After a quiet while on your turn the hourglass asks too, even when there is still something you could buy.
+let nudge = false, touched = performance.now();
+const touch = () => { touched = performance.now(); if (nudge) { nudge = false; if (ui && G()) drawActions(); } };
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, touch, true);
+setInterval(() => { if (!nudge && ui && G()?.phase === "main" && myTurn() && performance.now() - Math.max(touched, ui.phaseAt || 0) > 6000) { nudge = true; drawActions(); } }, 1000);
 
 // Trade, BruinCard, walk, dorm, landmark, then whatever moves the game along.
 function drawActions() {
@@ -538,24 +645,25 @@ function drawActions() {
   if (me() < 0) return;
   const have = count(g, me()), build = canBuild(), color = seatColor(me()).color;
   const btn = (kind, key) => {
-    const buy = kind === "buy", what = buy ? "card" : kind, cost = COST[what], left = buy ? g.deckN : LIMIT[kind] - have[kind], p = PIECE[what], on = mode === kind;
+    const buy = kind === "buy", what = buy ? "card" : kind, cost = costOf(g, me(), what), left = buy ? g.deckN : LIMIT[kind] - have[kind], p = PIECE[what], on = mode === kind;
     const pay = canAfford(g, me(), what), room = buy || !build || spots[kind](g, me()).length > 0;
     const why = !left ? "None left" : !room ? "Nowhere to put one yet" : !pay ? "Not enough cards" : "";
     const short = why === "Not enough cards" && build && g.phase === "main";
-    const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${Object.entries(cost).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build ? `\n${why}` : ""}${short ? "\nTap to trade for the rest" : ""}`;
+    const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${Object.entries(cost).filter(([, n]) => n).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build ? `\n${why}` : ""}${short ? "\nTap to trade for the rest" : ""}`;
     return h("button.build", { "data-kind": kind, class: on || (build && !why && !g.freeWalks) ? "can" : "", "aria-pressed": String(on), "aria-label": p.name, "data-tip": tip, disabled: !build || !!g.freeWalks || (!!why && !short), onclick: () => (short ? openTrade({ want: missing(cost) }) : buy ? act("buy") : setMode(on ? null : kind)) },
       on ? ico("x") : buy ? ico("idcard") : art(kind, color), !on && h("b.left", {}, left),
       h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, () => h("i", { class: r })))));
   };
-  const last = (name, title, type, cls, more) => h("button.build.go", { class: cls, title, "aria-label": title.replace(/ \(.*|\n.*/s, ""), onclick: () => { if (type !== "end" || performance.now() - ui.phaseAt > 500) act(type, more?.send); }, disabled: more?.off, "aria-pressed": more?.on }, ico(name));
+  const last = (name, title, type, cls, more) => h("button.build.go", { class: cls, title, "aria-label": title.replace(/ \(.*|\n.*/s, ""), onclick: () => { if (!type) return over(); if (type !== "end" || performance.now() - ui.phaseAt > 500) act(type, more?.send); }, disabled: more?.off, "aria-pressed": more?.on }, ico(name));
   const raised = !!g.players[me()].raised;
   const left = { walk: LIMIT.walk - have.walk, dorm: LIMIT.dorm - have.dorm, landmark: LIMIT.landmark - have.landmark };
-  const idle = !draft && !g.freeWalks && !g.offers.some((o) => o.from === me()) && !(g.deckN && canAfford(g, me(), "card")) // nothing left to pay for, so the hourglass asks
-    && !Object.keys(left).some((k) => left[k] && canAfford(g, me(), k) && spots[k](g, me()).length);
-  const main = g.phase === "passing" && g.passing.seat === me() ? last("check", "Done (E)", "end", "can pulse")
+  const idle = !draft && !g.freeWalks && !g.offers.some((o) => o.from === me() && Object.values(o.to).some((a) => a !== "no")) && !(g.deckN && canAfford(g, me(), "card")) // nothing left to pay for, so the hourglass asks
+    && !Object.keys(left).some((k) => left[k] && canAfford(g, me(), k) && spots[k](g, me()).length)
+    && !(g.rivalry && (TOOLS.some((k) => usable(g, k)) || PROGRAMS.some((k) => growable(g, g.players[me()], k)) || g.players[me()].perks.some((c) => !perkBlocked(g, me(), c))));
+  const main = g.phase === "over" ? last("trophy", "Results", null, "can") : g.phase === "passing" && g.passing.seat === me() ? last("check", "Done (E)", "end", "can pulse")
     : mine && g.phase === "roll" ? last("dice", "Roll (R)", "roll", "can pulse")
     : g.opts.passing && g.players.length >= 5 && !mine && !["setup", "over", "passing"].includes(g.phase) ? last("hand", raised ? "You'll build when this turn ends\nTap to take it back" : "Ask to build when this turn ends", "raise", "can", { send: { on: !raised }, on: String(raised) })
-    : last("hourglass", "End turn (E)", "end", mine && g.phase === "main" ? `can ${idle ? "pulse" : ""}` : "", { off: !(mine && g.phase === "main") });
+    : last("hourglass", "End turn (E)", "end", mine && g.phase === "main" ? `can ${idle || (nudge && !draft && !g.freeWalks && !mode) ? "pulse" : ""}` : "", { off: !(mine && g.phase === "main") });
   paint(ui.actions,
     h("button.build.swap", { class: draft || (mine && g.phase === "main" && !g.freeWalks) ? "can" : "", "data-tip": draft ? "Close (Esc)" : "Trade (T)\nWith players or the bank", "aria-label": draft ? "Close trade" : "Trade", disabled: g.phase !== "main" || !!g.freeWalks, onclick: () => { if (!draft) return startTrade(); Kit.play("close"); endTrade(); } }, ico(draft ? "x" : "swap")),
     btn("buy", "4"), btn("walk", "1"), btn("dorm", "2"), btn("landmark", "3"), main);
@@ -578,7 +686,7 @@ const fitDraft = () => { const { hand } = G().players[me()]; for (const r of RES
 
 function setMode(m) {
   mode = m; draft = null;
-  setSpots(); drawStatus(); drawActions(); drawTrade(); drawTip();
+  setSpots(); drawStatus(); drawActions(); drawRivalry(); drawTrade(); drawTip();
 }
 
 function setSpots() {
@@ -600,13 +708,13 @@ function onSpot(kind, id) {
   if (kind === "hex") return act("robber", { hex: id });
   if (kind === "victim") return act("steal", { from: G().buildings[id].s });
   act(kind, { [kind === "walk" ? "edge" : "node"]: id });
-  if (mode) { mode = null; drawActions(); }
+  if (mode) { mode = null; drawActions(); drawRivalry(); }
 }
 
 /* ---------- trading ---------- */
 
 // One kind of card as a button. A number shows how many.
-const cardBtn = (r, n, { k, tip, label, ...more }) => h("button.hcard", { "data-k": k + r, class: `${r} ${n === 0 ? "none" : ""}`, "data-tip": tip || RESOURCE[r].name, "aria-label": `${label} ${RESOURCE[r].name}`, ...more }, ico(RESOURCE[r].icon), n ? h("b", {}, n) : null);
+const cardBtn = (r, n, { k, tip, label, ...more }) => h("button.hcard", { "data-k": k + r, "data-tip": tip || RESOURCE[r].name, "aria-label": `${label} ${RESOURCE[r].name}`, ...more, class: `${r} ${n === 0 ? "none" : ""} ${more.class || ""}` }, ico(RESOURCE[r].icon), n ? h("b", {}, n) : null);
 
 // Two rows: tap a card above to pick it, tap it below to put it back.
 function chooser(cards, { stock, need, counts }, change) {
@@ -640,7 +748,12 @@ function move(side, r, by) { // put a card into one side of the draft, or take i
   redraft();
 }
 const ready = () => draft && total(draft.give) > 0 && total(draft.want) > 0;
-const sendOffer = () => { act("offer", draft); endTrade(); };
+const sendOffer = () => { const no = nobody(); if (no) return Kit.toast(no, "info"); offered = draft; act("offer", draft); endTrade(); };
+// Why this can't be asked of the table: a card in it that no other player holds.
+function nobody() {
+  const none = myTurn() && G().held && RES.filter((r) => draft?.want[r] && !G().held[r]);
+  return none?.length ? `No other player has ${none.map((r) => RESOURCE[r].name).join(" or ")}` : "";
+}
 
 function drawTrade() { // what they give you, what you give them, and your hand below as the pile you pick from
   ui.top.classList.toggle("trading", !!draft);
@@ -649,15 +762,15 @@ function drawTrade() { // what they give you, what you give them, and your hand 
   const row = (side, who, arrow, tip, empty) => h("div.trade-row", { class: side }, h("span.trade-who", { "data-tip": tip }, who, ico(arrow)),
     RES.filter((r) => draft[side][r]).map((r) => cardBtn(r, draft[side][r], { k: side, label: "Take back", tip: `${RESOURCE[r].name}\nTap to take one back`, onclick: () => move(side, r, -1) })),
     !total(draft[side]) && h("span.muted", { "data-k": "empty" }, empty));
-  const btn = (name, on, tip, onclick, badge) => h("button.build", { "data-k": name, class: on ? "can" : "", disabled: !on, "data-tip": tip, "aria-label": tip.split("\n")[0], onclick }, ico(name), badge && h("b.left", {}, badge));
-  const bank = plan?.swaps ? "Trade with the bank" : plan ? `Bank wants ${plan.n} ${RESOURCE[plan.fill].name}\nTap to put them in` : `Trade with the bank\n${RES.map((r) => `${RESOURCE[r].name}\t${rate(g, me(), r)}:1`).join("\n")}`;
+  const btn = (name, on, tip, onclick, badge) => h("button.build", { "data-k": name, class: on ? `can ${name === "people" || plan?.swaps ? "pulse" : ""}` : "", disabled: !on, "data-tip": tip, "aria-label": tip.split("\n")[0], onclick }, ico(name), badge && h("b.left", {}, badge));
+  const bank = plan?.swaps ? "Trade with the bank" : plan ? `Bank wants\t${plan.n} ${RESOURCE[plan.fill].name}\nTap to put them in` : `Trade with the bank\n${RES.map((r) => `${RESOURCE[r].name}\t${rate(g, me(), r)}:1`).join("\n")}`;
   paint(ui.trade, h("div.trade-box", { role: "group", "aria-label": "Trade" },
     h("div.trade-main", {},
-      h("div.trade-pal.panel", {}, RES.map((r) => cardBtn(r, null, { k: "ask", label: "Ask for", tip: `Ask for ${RESOURCE[r].name}\n${rates(r)}`, onclick: () => move("want", r, 1) }))),
+      h("div.trade-pal.panel", {}, RES.map((r) => cardBtn(r, null, { k: "ask", label: "Ask for", tip: `Ask for\t${RESOURCE[r].name}\n${rates(r)}${g.held && !g.held[r] ? "\nNo other player has it, only the bank" : ""}`, class: g.held && !g.held[r] ? "rare" : null, onclick: () => move("want", r, 1) }))),
       h("div.trade-rows.panel", {}, row("want", myTurn() ? ico("people") : avatar(g.turn), "down", "You get", "Pick from above"), row("give", avatar(me()), "up", "You give", "Pick from your hand"))),
     h("div.trade-side", {},
       myTurn() && btn("bank", !!plan, bank, () => { if (!plan.swaps) { draft.give = { [plan.fill]: plan.n }; return redraft(); } plan.swaps.forEach((x) => act("bank", x)); endTrade(); }, plan && (plan.swaps ? "\u2713" : `+${plan.n - (draft.give[plan.fill] || 0)}`)),
-      btn("people", ready(), myTurn() ? "Ask everyone (Enter)" : `Offer to ${S.seats[g.turn].name} (Enter)`, sendOffer))));
+      btn("people", ready() && !nobody(), nobody() ? `${nobody()}\nThe bank may still trade` : myTurn() ? "Ask everyone (Enter)" : `Offer to ${S.seats[g.turn].name} (Enter)`, sendOffer))));
 }
 
 /* ---------- dialogs ---------- */
@@ -680,7 +793,7 @@ function discard(need) {
   const cards = {}, hand = G().players[me()].hand, body = h("div.discard");
   const draw = () => {
     const n = total(cards);
-    paint(body, h("p", {}, `You had more than 7 cards. Give up ${need}.`),
+    paint(body, h("p", {}, `You had more than ${handLimit(G(), me())} cards. Give up ${need}.`),
       chooser(cards, { stock: (r) => hand[r], need, counts: true }, draw),
       h("button.btn.primary.big", { disabled: n !== need, onclick: () => act("discard", { cards }) }, n === need ? "Discard" : `${n} of ${need}`));
   };
@@ -694,16 +807,22 @@ function cardDialog(c, ok) {
   const card = CARDS[c] || { ...HONOR[c], icon: "trophy", what: "Worth 1 point. Nobody else sees it until the game ends." };
   const body = h("div.cardview"), foot = h("div.row");
   const play = (more) => { act("play", { card: c, ...more }); sheet?.close(); };
-  body.append(cardArt(card.photo, card.name), h("p", {}, card.what));
+  body.append(cardArt(card.photo, card.name), h("p", {}, rich(card.what, { pieces: true })));
   const g = G();
   if (c === "fair" && ok) {
-    const take = {}, box = h("div"), go = h("button.btn.primary", { onclick: () => play({ take }) }, "Take them");
-    const draw = () => { paint(box, chooser(take, { stock: (r) => g.bank[r], need: 2 }, draw)); go.disabled = total(take) !== 2; };
+    const take = {}, most = Math.min(2, total(g.bank)), box = h("div"), go = h("button.btn.primary", { onclick: () => play({ take }) }, "Take them");
+    const draw = () => { paint(box, chooser(take, { stock: (r) => g.bank[r], need: most }, draw)); go.disabled = total(take) !== most; go.classList.toggle("pulse", !go.disabled); };
     draw(); body.append(box); foot.append(go);
   } else if (c === "pass" && ok) {
-    body.append(h("div.picker.choose", {}, RES.map((r) => h("button.pick-add.solo", { class: r, onclick: () => play({ res: r }) }, ico(RESOURCE[r].icon), h("small", {}, RESOURCE[r].name)))));
+    body.append(h("div.picker.choose", {}, RES.map((r) => h("button.pick-add.solo.pulse", { class: r, onclick: () => play({ res: r }) }, ico(RESOURCE[r].icon), h("small", {}, RESOURCE[r].name)))));
   } else if (CARDS[c]) foot.append(h("button.btn.primary", { disabled: !ok, onclick: () => play() }, ok ? "Play it" : "Not right now"));
-  open("card", { title: card.name, body, foot: foot.childNodes.length ? foot : null });
+  open("card", { title: card.name, cls: "at-hand", body, foot: foot.childNodes.length ? foot : null });
+}
+
+function perkDialog(c, why) {
+  const x = PERK[c], p = PROGRAM[x.program];
+  open("card", { title: x.name, cls: "at-hand", body: h("div.cardview", {}, h("div.perk-face", {}, ico(x.icon), h("span.chip", {}, ico(p.icon), p.name)), h("p", {}, rich(x.what, { pieces: true })), why && h("p.muted", {}, why)),
+    foot: h("div.row", {}, h("button.btn.primary", { disabled: !!why, onclick: () => { act("perk", { card: c }); sheet?.close(); } }, why ? "Not right now" : "Play it")) });
 }
 
 async function placeCard(i, hover) {
@@ -725,49 +844,28 @@ async function placeCard(i, hover) {
   if (!hover) ui.placeOff = setTimeout(() => (ui.place.hidden = true), 5000);
 }
 
-function over() {
+function over(at = "overview") {
   const g = G();
-  if (!g || g.phase !== "over") return;
-  const order = g.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.points - a.p.points || (a.i === g.winner ? -1 : 1));
-  const c = (i) => count(g, i), most = Math.max(...g.rolls, 1), host = S.seats[me()]?.host;
+  if (!g || g.phase !== "over" || !g.stats) return;
+  const host = S.seats[me()]?.host, best = [...g.players.keys()].sort((a, b) => g.players[b].points - g.players[a].points || (a === g.winner ? -1 : b === g.winner ? 1 : 0)), place = best.indexOf(me());
+  const ctx = { g, time: S.time, avatar, name: (i) => S.seats[i].name, color: (i) => seatColor(i).color };
+  const body = h("div.over-page"), tabs = h("div.over-tabs");
+  const go = (k) => { body.replaceChildren(...page(k, ctx).filter(Boolean)); body.scrollTop = 0; };
+  new Kit.Segmented(tabs, { options: PAGES, value: at, label: "Results", onChange: go });
+  go(at);
   open("over", {
-    title: `${S.seats[g.winner].name} graduates`, cls: "wide",
+    title: g.winner === me() ? "You graduate!" : `${S.seats[g.winner].name} graduates`, cls: "wide results",
     body: h("div.over", {},
-      h("div.art.grad", {}, photo("royce") && h("img", { src: photo("royce"), alt: "Royce Hall" }), h("div.gradname", {}, avatar(g.winner), h("strong", {}, S.seats[g.winner].name), h("span", {}, `${order[0].p.points} points in ${plural(g.round, "round")}`))),
-      h("ol.standing", {}, order.map(({ p, i }) => h("li", {}, avatar(i), h("span.pname", {}, S.seats[i].name),
-        h("span.stats", {}, h("span.stat", { "data-tip": "Dorms" }, ico("dorm"), c(i).dorm), h("span.stat", { "data-tip": "Landmarks" }, ico("landmark"), c(i).landmark), g.den === i && h("span.stat.on", { "data-tip": AWARD.den.name }, ico("paw")), g.longest === i && h("span.stat.on", { "data-tip": AWARD.longest.name }, ico("walk")), p.honors.map((x) => h("span.stat", { "data-tip": HONOR[x].name }, ico("trophy")))),
-        h("b.points", {}, p.points)))),
-      h("div.rolls", { "data-tip": "How often each number came up" }, g.rolls.slice(2).map((n, k) => h("span", { style: { "--v": n / most } }, h("i"), h("small", {}, k + 2))))),
+      h("div.art.grad", {}, photo("royce") && h("img", { src: photo("royce"), alt: "Royce Hall" }), h("div.gradname", {}, avatar(g.winner), h("strong", {}, S.seats[g.winner].name), place > 0 && h("span.fact", { "data-tip": "Where you finished" }, avatar(me()), `${place + 1}${["", "st", "nd", "rd"][place + 1] || "th"}`), h("span.facts", {}, summary(ctx)))),
+      tabs, body),
     foot: h("div.row", {}, h("button.btn", { onclick: () => sheet?.close() }, ico("eye"), "See the board"),
       host && h("button.btn", { onclick: () => net.send({ t: "lobby" }) }, ico("settings"), "Lobby"),
       host ? h("button.btn.primary", { onclick: () => net.send({ t: "start" }) }, ico("reset"), "Play again") : h("span.muted", {}, "The host can start another")),
   });
+  Kit.init(sheet.box);
 }
 
-function rules() {
-  const pair = (from, i, to, why) => h("li", {}, h("span.from", {}, from), h("span.to", {}, ico(i), h("b", {}, to)), h("span.why", {}, why));
-  const cost = (k) => h("li", {}, h("span.to", {}, ico(PIECE[k].icon), h("b", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => resIcon(r)))), h("span.why", {}, PIECE[k].worth || (k === "card" ? "Draw one, play next turn" : "Connects your buildings")));
-  open("rules", {
-    title: "How to play", cls: "wide",
-    body: h("div.rules", {},
-      h("p.lead", {}, "If you know Catan, you know this. Roll, collect from the places you live next to, trade, build. First to 10 points on their own turn graduates."),
-      h("h3", {}, "What things cost"), h("ul.costs", {}, cost("walk"), cost("dorm"), cost("landmark"), cost("card")),
-      h("h3", {}, "What changed names"),
-      h("ul.pairs", {},
-        pair("Brick, lumber", "coffee", "Coffee, Spirit", "Together they make a walk"), pair("Wool", "utensils", "Swipes", "Dining halls, mostly on the Hill"),
-        pair("Grain", "book", "Books", "Libraries and North Campus"), pair("Ore", "flask", "Research", "South Campus"),
-        pair("Desert", "cone", "Construction", "Under Construction Like Always. Pays nothing"), pair("Robber", "helmet", "The Trojan", "Roll a 7: hands over 7 lose half, then move him and take a card"),
-        pair("Knight", "paw", "Joe Bruin", "Chases the Trojan. Most played, at least 3, holds The Den for 2 points"), pair("Longest road", "walk", "Longest Bruin Walk", "At least 5 in a row, 2 points"),
-        pair("Road building", "bus", "BruinBus", "2 free walks"), pair("Year of plenty", "gift", "Activities Fair", "Any 2 cards"), pair("Monopoly", "ticket", "First Pass", "Name a resource, take everyone's"),
-        pair("Harbors", "bus", "Bus stops", "Trade 3:1, or 2:1 for the one shown")),
-      h("h3", {}, "New at UCLA"),
-      h("ul.pairs.new", {},
-        pair("Roll an 8", "clap", "8-Clap", "The roller takes a bonus Spirit from the bank"),
-        pair("5 or more players", "hand", "Passing period", "An extra rule for big tables, off unless the host turns it on. Raise your hand during someone's turn and you may build when it ends. No trading"),
-        pair("Optional", "helmet", "Friendly Trojan", "He leaves anyone still on 2 points alone")),
-      h("p.muted", {}, "Leave a gap of two sides between any buildings. Your second dorm pays out its places right away.")),
-  });
-}
+const showRules = () => toggleRules();
 
 function credits() {
   open("credits", {
@@ -783,28 +881,37 @@ function credits() {
 /* ---------- events: the log and the little animations ---------- */
 
 function line(e) {
-  const w = e.seat !== undefined ? who(e.seat) : null;
+  const w = e.seat !== undefined ? who(e.seat) : null, c = e.seat !== undefined ? seatColor(e.seat).color : undefined;
   switch (e.t) {
     case "start": return ["next", [w, e.seat === me() ? " go first" : " goes first"]];
     case "turn": return null;
     case "roll": return ["dice", [w, ` rolled ${e.d[0] + e.d[1]}`]];
-    case "clap": return ["clap", ["8-Clap! ", w, e.seat === me() ? " take a Spirit" : " takes a Spirit"]];
+    case "clap": return ["clap", ["8-Clap! ", w, e.seat === me() ? " take a " : " takes a ", resIcon("spirit")]];
     case "yield": {
       if (!e.list.length) return null;
       const by = {};
       for (const x of e.list) ((by[x.seat] ??= {})[x.res] = (by[x.seat][x.res] || 0) + x.n);
       return ["plus", Object.entries(by).map(([s, c]) => h("span.got", {}, who(Number(s)), cardsRow(c)))];
     }
-    case "short": return ["info", [`The bank ran out of ${RESOURCE[e.res].name}`]];
-    case "walk": return e.free === undefined ? null : ["walk", [w, " built a walk"]];
-    case "dorm": return ["dorm", [w, " built a dorm"]];
-    case "landmark": return ["landmark", [w, " built a landmark"]];
-    case "buy": return ["idcard", [w, " bought a BruinCard", e.card ? `: ${(CARDS[e.card] || HONOR[e.card]).name}` : ""]];
-    case "play": return [CARDS[e.card].icon, [w, ` played ${CARDS[e.card].name}`, e.res ? `: ${RESOURCE[e.res].name}` : ""]];
+    case "short": return ["info", ["The bank ran out of ", resIcon(e.res)]];
+    case "walk": return e.free === undefined ? null : ["walk", [w, " built a ", art("walk", c), "walk"]];
+    case "dorm": return ["dorm", [w, " built a ", art("dorm", c), "dorm"]];
+    case "landmark": return ["landmark", [w, " built a ", art("landmark", c), "landmark"]];
+    case "guard": return ["shield", [w, " posted a ", art("guard", c), "guard"]];
+    case "senior": return ["shield", [w, " promoted a ", art("senior", c), "senior guard"]];
+    case "perk": return [PROGRAM[e.program].icon, [w, e.card ? [" drew ", chip("perk", PERK[e.card].icon), PERK[e.card].name] : [" drew a ", chip("perk", "cards"), "perk card"]]];
+    case "perkplay": return [PERK[e.card].icon, [w, " played ", chip("perk", PERK[e.card].icon), PERK[e.card].name]];
+    case "scrub": return ["brush", [w, " scrubbed off the paint"]];
+    case "program": return [PROGRAM[e.name].icon, [w, " grew ", chip("program-chip", PROGRAM[e.name].icon), `${PROGRAM[e.name].name} to level ${e.level}`]];
+    case "gameday": return e.held
+      ? ["star", [`Game day: ${e.guards} guards held off ${e.need} rivals. `, e.top.map((i, k) => [k ? ", " : "", who(i)]), e.top.length > 1 ? " get 2 Buzz each" : e.top[0] === me() ? " get a Bear Defender pin" : " gets a Bear Defender pin"]]
+      : ["trojan", [`Game day: ${e.need} rivals against ${plural(e.guards, "guard")}. `, e.painted.length ? ["Painted: ", e.painted.map((n, k) => [k ? ", " : "", who(G().buildings[n].s)])] : "Nothing left to paint"]];
+    case "buy": return ["idcard", [w, " bought a ", e.card ? picture((CARDS[e.card] || HONOR[e.card]).name) : chip("deck", "idcard"), e.card ? (CARDS[e.card] || HONOR[e.card]).name : "BruinCard"]];
+    case "play": return [CARDS[e.card].icon, [w, " played ", chip("deck", CARDS[e.card].icon), CARDS[e.card].name, e.res ? [" for ", resIcon(e.res)] : ""]];
     case "took": return ["gift", [w, " took ", total(e.cards) ? cardsRow(e.cards) : "nothing"]];
-    case "robber": return ["helmet", [w, ` sent the Trojan to ${PLACES[G().hexes[e.hex].place].name}`]];
-    case "steal": return ["hand", [w, " took ", e.res ? resIcon(e.res) : "a card", " from ", who(e.from)]];
-    case "discard": return ["trash", [w, ` discarded ${e.n}`]];
+    case "robber": return ["helmet", [w, " sent the ", art("trojan"), "Trojan to ", chip(G().hexes[e.hex].res, RESOURCE[G().hexes[e.hex].res].icon), PLACES[G().hexes[e.hex].place].name]];
+    case "steal": return ["hand", [w, " took ", e.res ? resIcon(e.res) : chip("back", "cards"), " from ", who(e.from)]];
+    case "discard": return ["trash", [w, " discarded ", h("span.rescount", {}, `${e.n} `, chip("back", "cards"))]];
     case "bank": return ["landmark", [w, " swapped ", cardsRow({ [e.give]: e.n }), " for ", cardsRow({ [e.get]: 1 })]];
     case "trade": return ["swap", [w, " gave ", who(e.with), cardsRow(e.give), " for ", cardsRow(e.want)]];
     case "den": return ["paw", [w, e.seat === me() ? " hold The Den" : " holds The Den"]];
@@ -836,7 +943,7 @@ const narrow = () => innerWidth < 720; // the stacked phone layout, same width a
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // The log tells what happened. On a phone it is folded away, so there a short message says it instead.
-const note = (text, tone) => { if (narrow() && !ui.side.classList.contains("open")) Kit.toast(text, tone); };
+const note = (text, tone) => { if (narrow() && !ui.side.classList.contains("open")) { Kit.toast(text, tone); const t = rich(text); if (t !== text) $(".toasts > .toast:last-child > span:last-of-type")?.replaceChildren(...t); } };
 
 function react(e) {
   const g = G(), gain = e.seat === me() ? 1 : 0.55, say = (name, wait = 0) => sound.fx(name, { gain, wait }); // other people's moves are quieter
@@ -856,6 +963,12 @@ function react(e) {
       break;
     case "clap": if (show.clap) sound.eightClap(); shout("8-Clap!"); fly([innerWidth / 2, 90], e.seat, "spirit", 1); break;
     case "walk": case "dorm": case "landmark": say(e.t); break;
+    case "guard": case "senior": say("bruin"); break;
+    case "perk": say("buy"); if (e.seat === me() && e.card) note(`You drew ${PERK[e.card].name}`, "good"); break;
+    case "perkplay": say("award"); if (e.seat !== me()) note(`${S.seats[e.seat].name} played ${PERK[e.card].name}`, "info"); break;
+    case "scrub": say("yes"); break;
+    case "program": say("award"); break;
+    case "gameday": shout(e.held ? "The Bear is safe!" : "Paint everywhere!"); sound.fx(e.held ? "award" : "raid", { wait: 0.2 }); break;
     case "discard": say("discard"); pass(cardAt(e.seat), cardAt("bank"), null, e.n); break;
     case "bank": say("bank"); pass(cardAt(e.seat, e.give), cardAt("bank", e.give), e.give, e.n); pass(cardAt("bank", e.get), cardAt(e.seat, e.get), e.get, 1, 350); break;
     case "took": for (const r of RES) if (e.cards[r]) { // First Pass takes from everyone, the Activities Fair from the bank
@@ -877,7 +990,7 @@ function react(e) {
     case "win": sound.fx("win", { wait: 0.5 }); if (show.clap) sound.eightClap(6.3); break;
   }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Westwood"; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && document.title.startsWith("Your turn")) document.title = "Westwood"; });
 
 function fly([x, y], seat, res, n) {
   if (calm() || document.hidden || !ui) return;
@@ -926,25 +1039,28 @@ function shout(text) {
 
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === "?") return rules();
+  if (e.key === "?") return showRules();
   if (e.key.toLowerCase() === "f" && document.fullscreenEnabled) return fullscreen();
   if (!ui || !G() || sheet) return;
   const g = G(), k = e.key.toLowerCase(), press = (sel) => { const b = $(sel, ui.actions); if (b && !b.disabled) b.click(); };
-  if (k === "escape") { if (board.unpick()) return; if (mode) setMode(null); else if (draft) endTrade(); }
+  if (k === "escape") { if (board.unpick()) return; if (menu) { menu = null; return drawRivalry(); } if (mode) setMode(null); else if (draft) endTrade(); }
   else if (k === "enter" && ready() && !e.target.closest(".trade-side")) { e.preventDefault(); sendOffer(); }
   else if (k === "enter" && board.picked !== null) { e.preventDefault(); board.commit(); }
   else if (k === "r" && myTurn() && g.phase === "roll") act("roll");
   else if (k === "e" && (canBuild())) act("end");
   else if (k === "t") press(".swap");
   else if (k === "c") board.fit();
+  else if ("56".includes(k) && !ui.extra.hidden) $(`[data-k=${k === "5" ? "guards" : "programs"}]`, ui.extra).click();
   else if ("1234".includes(k)) press(`[data-kind=${["walk", "dorm", "landmark", "buy"][k - 1]}]`);
 });
-addEventListener("resize", () => { if (ui) layout(); });
+let wasNarrow = narrow();
+addEventListener("resize", () => { if (!ui) return; layout(); if (wasNarrow !== narrow()) { wasNarrow = narrow(); ui.feed.scrollTop = ui.feed.scrollHeight; } }); // the log was folded away, so show its newest lines
 addEventListener("hashchange", () => { const c = location.hash.slice(1); if (c && c !== S?.code) (store.name ? enter(c) : home()); });
 
 /* ---------- go ---------- */
 
-if (location.hash.length > 1 && store.name) enter(location.hash.slice(1).toUpperCase());
+if (new URLSearchParams(location.search).has("rules")) rulesWindow(app, new URLSearchParams(location.search).get("rules"));
+else if (location.hash.length > 1 && store.name) enter(location.hash.slice(1).toUpperCase());
 else home();
 // For poking at a running table from the console or a test.
 window.westwood = { get state() { return S; }, get net() { return net; }, get board() { return board; }, heard: sound.heard };

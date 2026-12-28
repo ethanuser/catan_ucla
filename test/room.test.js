@@ -1,4 +1,5 @@
 import test from "node:test";
+import { SEAT } from "../public/game/theme.js";
 import assert from "node:assert/strict";
 import { Room } from "../src/room.js";
 import { waiting, points } from "../public/game/engine.js";
@@ -35,7 +36,7 @@ test("lobby: names and colors stay unique, host rules hold, eight seats at most"
   assert.equal(new Set(r.seats.map((s) => s.name)).size, 8);
   assert.equal(r.join(tok(50), "Late", 0), -1, "a ninth person watches");
   r.handle(tok(0), { t: "opts", opts: { points: 99, map: "moon", clap: false, timer: 90 } }, 0, 1);
-  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, timer: 90, bots: "medium" });
+  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, rivalry: false, size: "auto", timer: 90, bots: "medium" });
 });
 
 test("the host can change how well bots play, even during a game", () => {
@@ -166,4 +167,63 @@ test("a bot waits for a trade answer only while someone could say yes", () => {
     r.tick(start);
     assert.equal(r.game.offers.length, 0);
   }
+});
+
+test("a table of bots and one person who never answers anything still moves on", () => {
+  for (const opts of [{}, { rivalry: true, size: "XL" }]) {
+    const r = lobby(1, 3), clock = { now: 1000 };
+    r.handle(tok(0), { t: "opts", opts }, 0, 1);
+    r.handle(tok(0), { t: "start" }, 1000, 21);
+    let turns = 0;
+    for (let i = 0; i < 60000 && r.game.phase !== "over"; i++) {
+      const { at } = r.tick(clock.now);
+      if (r.game.phase === "over") break;
+      if (!at) { // waiting on the person: do the least they can, but never answer an offer
+        assert.ok(waiting(r.game).includes(0), `stuck in ${r.game.phase} with nobody to wait for`);
+        const m = think(r.game, 0);
+        r.handle(tok(0), { t: "act", a: r.game.phase === "main" ? { type: "end" } : m }, clock.now, 1);
+        turns++;
+        clock.now += 1;
+      } else clock.now = Math.max(clock.now + 1, at);
+    }
+    assert.equal(r.game.phase, "over");
+    assert.ok(turns > 5 && r.state(tok(0), clock.now).time > 0);
+  }
+});
+
+test("Rivalry Week moves the usual target to 13 points and back", () => {
+  const r = lobby(1, 1), set = (opts) => r.handle(tok(0), { t: "opts", opts }, 0, 1);
+  set({ rivalry: true }); assert.equal(r.opts.points, 13);
+  set({ rivalry: false }); assert.equal(r.opts.points, 10);
+  set({ points: 8 }); set({ rivalry: true }); assert.equal(r.opts.points, 8, "a target the host picked is left alone");
+  set({ size: "HUGE" }); assert.equal(r.opts.size, "auto");
+  set({ size: "XL" }); assert.equal(r.opts.size, "XL");
+});
+
+test("seats take the colors in order, a bot swaps with you, and another person's color stays theirs", () => {
+  const r = lobby(2), names = () => r.seats.map((s) => SEAT[s.color].name);
+  r.handle(tok(0), { t: "bot" }, 0, 1);
+  assert.deepEqual(names(), ["Red", "Blue", "Orange"]);
+  r.handle(tok(0), { t: "me", color: 13 }, 0, 1);
+  assert.equal(names()[0], "Gold");
+  r.handle(tok(0), { t: "me", color: 2 }, 0, 1);
+  assert.deepEqual(names(), ["Orange", "Blue", "Gold"]);
+  assert.throws(() => r.handle(tok(0), { t: "me", color: 1 }, 0, 1), /has that color/);
+  assert.throws(() => r.handle(tok(0), { t: "me", color: SEAT.length }, 0, 1), /Pick one/);
+});
+
+test("a game saved before the end-of-game numbers and Rivalry Week existed plays on to the end", () => {
+  const r = lobby(1, 2), clock = { now: 0 };
+  r.handle(tok(0), { t: "start" }, 0, 5);
+  const saved = structuredClone(r.save());
+  for (const k of ["turns", "stats", "race", "rivalry"]) delete saved.game[k];
+  for (const k of ["rivalry", "size"]) { delete saved.game.opts[k]; delete saved.opts[k]; }
+  const again = new Room("ROYCE123", saved);
+  again.join(tok(0), "Pal 0", 0);
+  for (let i = 0; i < 5000 && again.game.phase !== "over"; i++) {
+    run(again, clock, () => waiting(again.game).includes(0) || again.game.phase === "over");
+    if (again.game.phase !== "over") { const { type, ...a } = think(again.game, 0) || { type: "end" }; again.handle(tok(0), { t: "act", a: { type, ...a } }, clock.now, 1); }
+  }
+  assert.equal(again.game.phase, "over");
+  assert.ok(again.state(tok(0), clock.now).game.stats);
 });

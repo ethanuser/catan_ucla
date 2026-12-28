@@ -15,6 +15,28 @@ export const PIECE = {
   dorm: { name: "Dorm", icon: "dorm", worth: "1 point" },
   landmark: { name: "Landmark", icon: "landmark", worth: "2 points" },
   card: { name: "BruinCard", icon: "idcard", worth: "" },
+  guard: { name: "Guard", icon: "shield", worth: "" },
+  senior: { name: "Senior guard", icon: "shield", worth: "" },
+  scrub: { name: "Scrub", icon: "brush", worth: "" },
+};
+
+// Rivalry Week's programs. levels: what each one gives you, for good.
+export const PROGRAM = {
+  academics: { name: "Academics", icon: "book", levels: ["Hold up to 10 cards when a 7 is rolled", "BruinCards cost no Swipes", "2 points"] },
+  athletics: { name: "Athletics", icon: "medal", levels: ["Guards cost no Swipes", "Each of your guards counts for 1 more", "2 points"] },
+  arts: { name: "Arts", icon: "palette", levels: ["The bank trades you 3:1 for anything", "The bank trades you 2:1 for anything", "2 points"] },
+};
+
+export const PERK = {
+  hours: { name: "Office Hours", program: "academics", icon: "clock", what: "Take 1 Books and 1 Research from the bank." },
+  curve: { name: "The Curve", program: "academics", icon: "curve", what: "Everyone holding more cards than you gives you 1." },
+  credit: { name: "Extra Credit", program: "academics", icon: "bolt", what: "Take 2 Buzz." },
+  walkon: { name: "Walk-On", program: "athletics", icon: "shield", what: "Post a free guard at your best unguarded building." },
+  tailgate: { name: "Rose Bowl Tailgate", program: "athletics", icon: "football", what: "Take 1 Coffee, 1 Spirit and 1 Swipes from the bank." },
+  crowd: { name: "Home Crowd", program: "athletics", icon: "people", what: "Boo the Trojan back to a construction site." },
+  rush: { name: "Student Rush", program: "arts", icon: "tag", what: "The bank trades you 2:1 for the rest of this turn." },
+  mural: { name: "New Mural", program: "arts", icon: "brush", what: "Your painted building is cleaned for free, and you take 1 Buzz." },
+  mic: { name: "Open Mic", program: "arts", icon: "mic", what: "Place 1 walk for free." },
 };
 
 export const CARDS = {
@@ -37,16 +59,22 @@ export const AWARD = {
   longest: { name: "Longest Bruin Walk", icon: "walk", what: "Longest unbroken walk, at least 5. Worth 2 points." },
 };
 
-// Eight seats. Chosen to stay apart from each other and from the resource tints.
+// Seats take these in order, and anyone can pick another that no other person has.
 export const SEAT = [
+  { name: "Red", color: "#e02b2b", ink: "#fff" },
   { name: "Blue", color: "#1e63ff", ink: "#fff" },
-  { name: "Gold", color: "#ffd100", ink: "#1c1600" },
-  { name: "White", color: "#f7f7f2", ink: "#222" },
-  { name: "Magenta", color: "#e6309b", ink: "#fff" },
-  { name: "Green", color: "#27c93f", ink: "#04240a" },
   { name: "Orange", color: "#ff7a1a", ink: "#2a1000" },
-  { name: "Purple", color: "#8c4bff", ink: "#fff" },
+  { name: "Green", color: "#27b83f", ink: "#04240a" },
+  { name: "Yellow", color: "#ffe11a", ink: "#2b2600" },
+  { name: "Brown", color: "#63391b", ink: "#fff" },
   { name: "Black", color: "#23262e", ink: "#fff" },
+  { name: "White", color: "#f7f7f2", ink: "#222" },
+  { name: "Purple", color: "#8c4bff", ink: "#fff" },
+  { name: "Mystic Blue", color: "#55cbff", ink: "#04283a" },
+  { name: "Pink", color: "#ff5fae", ink: "#3d0020" },
+  { name: "Bronze", color: "#a65a35", ink: "#fff" },
+  { name: "Silver", color: "#abb3bd", ink: "#1d232b" },
+  { name: "Gold", color: "#d1a81f", ink: "#2e2200" },
 ];
 
 // Quick chat, all things people have actually shouted.
@@ -70,7 +98,36 @@ export const ICONS = {
   ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2ZM13 5v2M13 17v2M13 11v2"/>',
   trophy: '<path d="M6 9H4.500a2.500 2.500 0 0 1 0-5H6M18 9h1.500a2.500 2.500 0 0 0 0-5H18M4 22h16M10 14.660V17c0 .55-.47.98-.97 1.210C7.850 18.750 7 20.240 7 22M14 14.660V17c0 .55.470.98.970 1.210C16.150 18.750 17 20.240 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   swords: '<path d="M12 2a7 7 0 0 0-7 7v5l3 2v3h8v-3l3-2V9a7 7 0 0 0-7-7ZM9 11h.01M15 11h.01M12 13v3M12 2V0"/>',
+  trojan: '<path d="M5 13a7 7 0 0 1 14 0v3h-4v-2.500h-2V20h-2v-6.500H9V16H5z"/><path d="M12 6V3M7 7.500C8 4.500 9.500 3 12 3s4.500 1 6 3.500"/>',
   helmet: '<path d="M5 13a7 7 0 0 1 14 0v3h-4v-2.500h-2V20h-2v-6.500H9V16H5z"/><path d="M12 6V3M7 7.500C8 4.500 9.500 3 12 3s4.500 1 6 3.500"/>',
+  shield: '<path d="M12 22c5-2 8-5 8-10V5l-8-3-8 3v7c0 5 3 8 8 10Z"/><path d="M9 12l2 2 4-4"/>',
+  brush: '<path d="M4 20c3 0 5-1 5-4a3 3 0 0 0-3-3c-2.500 0-3 2-3 3.500S2.500 19 2 19.500c.5.300 1.200.500 2 .500Z"/><path d="m8.500 12.500 9-9a1.800 1.800 0 0 1 3 0 1.800 1.800 0 0 1 0 3l-9 9"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  medal: '<circle cx="12" cy="15" r="6"/><path d="M8.500 10 5 3h5l2 5 2-5h5l-3.500 7M12 13v4"/>',
+  star: '<path d="m12 3 2.700 5.600 6.100.850-4.450 4.300 1.080 6.100L12 16.950 6.570 19.850l1.080-6.100L3.200 9.450l6.100-.850z"/>',
+  'next-to': '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  curve: '<path d="M2 20h20M3 16.500c5 0 5-12 9-12s4 12 9 12"/>',
+  football: '<path d="M4 20C2 10 10 2 20 4c2 10-6 18-16 16ZM8.500 15.500l7-7M9 12l3 3M12 9l3 3"/>',
+  tag: '<path d="M3 3h9l9 9-9 9-9-9zM8 8h.01"/>',
+  mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
+  // The usual hex-game cards, for the page that says what each one is called here.
+  brick: '<path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6"/>',
+  tree: '<path d="M12 2 6 10h3l-5 7h16l-5-7h3zM12 17v5"/>',
+  sheep: '<path d="M7 16a3.200 3.200 0 0 1-2-6 3.600 3.600 0 0 1 5-3.500 3.600 3.600 0 0 1 6 1.500M7 16h9M8 16v4M15 16v4"/><path d="M16 8h3.500l1.500 3-2 2.500h-1.500A3 3 0 0 1 16 16"/>',
+  wheat: '<path d="M12 22V7M12 7c-1.800-1.500-1.800-3.500 0-5 1.800 1.500 1.800 3.500 0 5ZM12 13c-3 0-4.500-1.500-4.500-4.500 3 0 4.500 1.500 4.500 4.500ZM12 13c3 0 4.500-1.500 4.500-4.500-3 0-4.500 1.500-4.500 4.500ZM12 19c-3 0-4.500-1.500-4.500-4.500 3 0 4.500 1.500 4.500 4.500ZM12 19c3 0 4.500-1.500 4.500-4.500-3 0-4.500 1.500-4.500 4.500Z"/>',
+  rock: '<path d="m3 19 3.500-10L12 5l6 4 3 10zM6.500 9l5.500 4 6-4M12 13v6"/>',
+  dunes: '<circle cx="16" cy="7" r="3"/><path d="M2 18c4-6 8-6 11-2 2-2.500 5-2.500 9 2M2 21h20"/>',
+  pawn: '<circle cx="12" cy="6" r="3.500"/><path d="M9.500 9 7 20h10L14.500 9M5 20h14"/>',
+  ship: '<path d="M3 15h18l-3 6H6zM12 15V3M12 4c5 1 7 4 7 8h-7M12 6C8 7 6 9 6 12h6"/>',
+  flame: '<path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-4 2-7 2 1 3 2 3 4 1-2 2-5 1-9Z"/>',
+  scroll: '<path d="M7 3h12v14a4 4 0 0 1-4 4H5a3 3 0 0 0 3-3V5a2 2 0 0 0-4 0v2h4M12 8h4M12 12h4"/>',
+  sword: '<path d="M20 3v4L10 17l-3-3L17 3zM5 12l7 7M8.500 15.500 3 21"/>',
+  road: '<path d="M8 3 4 21M16 3l4 18M12 4v3M12 11v3M12 18v3"/>',
+  basket: '<path d="M4 10h16l-2 10H6zM8 10l3-6M16 10l-3-6M10 14v3M14 14v3"/>',
+  coins: '<circle cx="9" cy="9" r="6"/><path d="M15.500 9.500a6 6 0 1 1-6 6.500"/>',
+  anchor: '<circle cx="12" cy="5" r="2.500"/><path d="M12 7.500V21M5 13a7 7 0 0 0 14 0M8 11h8"/>',
+  army: '<path d="M4 4l12 12M20 4 8 16M13 19l6-6M5 13l6 6M17 17l3 3M7 17l-3 3"/>',
+  popout: '<path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="M15 3h6v6M21 3l-9 9"/>',
   dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h.01M16 8h.01M8 16h.01M16 16h.01M12 12h.01"/>',
   swap: '<path d="m16 3 4 4-4 4M20 7H4"/><path d="M8 21l-4-4 4-4M4 17h16"/>',
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v2M10 10.500V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.800 0-4.500-.860-5.990-2.340l-3.600-3.600a2 2 0 0 1 2.830-2.820L7 15"/>',

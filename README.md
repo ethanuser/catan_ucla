@@ -50,7 +50,7 @@ npx wrangler pages secret put SESSION_SECRET
 
 ## Rules in one minute
 
-Catan rules, new names. The full table is behind the `?` button in the game.
+Catan rules, new names. The `?` button in the game opens them as a card you can move, resize or pop out into its own window.
 
 | Catan | Here |
 | --- | --- |
@@ -62,12 +62,35 @@ Catan rules, new names. The full table is behind the `?` button in the game.
 | Road building, year of plenty, monopoly | BruinBus, Activities Fair, First Pass |
 | Harbors | Bus stops |
 
-Three additions, all small:
+Small additions:
 
 - **8-Clap:** roll an 8 and you take a bonus Spirit. Can be turned off.
 - **Bot skill:** Easy, Medium (the default) or Hard, in the lobby or in Settings. The host can change it mid-game.
 - **Passing period:** off unless the host turns it on. With 5 or more players, raise your hand to build at the end of someone else's turn. This keeps big games moving.
+- **Map size:** 19, 30, 44 or 61 hexes. The host can go larger than the player count needs.
+- **Trading:** you can only ask for cards someone has, and anyone without them says no automatically.
 - **Friendly Trojan:** optional. The Trojan can't hit anyone still on 2 points.
+
+### Rivalry Week, an optional expansion
+
+Westwood's own take on a cities-and-defenders expansion, usually played to 13 points.
+
+- **Game day:** every 12 turns, or 3 rounds in bigger games, rivals come for the Bruin Bear. Everyone's guards count together against them.
+- **Guards:** post them at your buildings. They also keep the Trojan out. Promote one to a senior guard and it counts for one more.
+- **What's at stake:** hold the rivals off and whoever posted the most guards earns a point. Fall short and whoever posted the fewest has a building painted, which pays nothing until it is scrubbed.
+- **Buzz:** each time a landmark pays, you also earn 1 Buzz. Spend it on three programs (Academics, Athletics, Arts), each with three levels.
+- **Perk cards:** you draw one when a program grows, and everyone with a program draws on doubles. Each program has its own three.
+
+| Cities & Knights | Here |
+| --- | --- |
+| Barbarians, barbarian attack | Rivals, game day |
+| Knight, strong knight | Guard, senior guard |
+| Defender of Catan, pillaged city | Bear Defender pin, painted building |
+| Commodities, city improvements | Buzz, programs |
+| Science, politics, trade | Academics, Athletics, Arts |
+| Progress cards | Perk cards |
+
+### Building
 
 Tap a glowing spot, then tap the button that pops up to build there. Settings (top left) can turn that second tap off.
 
