@@ -2,8 +2,10 @@
 // The dice and the claps are made here from bursts of noise, so no two rolls sound the same.
 const { Kit } = window;
 const NAMES = ["coffee", "spirit", "swipes", "books", "research", "card", "walk", "dorm", "landmark", "trade", "bank", "offer", "yes", "no",
-  "turn", "start", "bruin", "trojan", "raid", "steal", "discard", "bus", "fair", "pass", "buy", "award", "passing", "win", "tick", "chat"];
-const clips = {}, last = {};
+  "turn", "start", "bruin", "trojan", "raid", "steal", "discard", "bus", "fair", "pass", "buy", "award", "passing", "win", "tick", "chat", "den", "longest", "end", "join", "undo",
+  "guard", "senior", "scrub", "march", "rivals", "safe", "painted", "pin", "buzz", "academics", "athletics", "arts", "perk", // Rivalry Week
+  "hours", "curve", "credit", "walkon", "tailgate", "crowd", "rush", "mural", "mic"]; // one for each perk card
+const clips = {}, last = {}, recent = [];
 let ctx, out, noise, asked;
 
 export const heard = []; // the latest clips played, for tests
@@ -31,6 +33,8 @@ export function fx(name, { gain = 1, wait = 0 } = {}) {
   if (!Kit.Sound.on || !clips[name] || ctx?.state !== "running") return;
   const at = ctx.currentTime + wait;
   if (Math.abs(at - (last[name] ?? -1)) < 0.07) return;
+  if (gain < 1 && recent.length > 2 && ctx.currentTime - recent[0] < 0.4) return; // with quick bots, other people's moves would pile up
+  if (gain < 1) { recent.push(ctx.currentTime); if (recent.length > 3) recent.shift(); }
   last[name] = at;
   const src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = clips[name];

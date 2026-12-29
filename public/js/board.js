@@ -113,9 +113,9 @@ export class Board {
     this.inner.append(back, this.ground(g, core, { unit, cx, cy }), (this.svg = s("svg", { class: "layer" })));
     this.svg.append(
       (this.gPorts = s("g")), (this.gHexes = s("g")), (this.gWalks = s("g", {}, "<g></g><g></g>")), (this.gBuild = s("g")),
-      (this.gTrojan = s("g", { class: "trojan" }, `<g class="size">${pieceArt.trojan()}</g>`)), (this.gSpots = s("g", { class: "spots" })), (this.gAsk = s("g")),
+      (this.gTrojan = s("g", { class: "trojan" }, `<g class="size">${pieceArt.trojan()}</g>`)), (this.gCorners = s("g", { class: "corners" })), (this.gSpots = s("g", { class: "spots" })), (this.gAsk = s("g")),
     );
-    this.built = {};
+    this.built = {}; this.cornerEls = {}; this.tips = {};
     this.trojanPlaced = false;
     this.laid = {};
     this.drawHexes(g);
@@ -216,6 +216,8 @@ export class Board {
 
   update(g) {
     this.g = g;
+    for (const n in this.built) if (!g.buildings[n]) { this.built[n].el.remove(); delete this.built[n]; } // taken back
+    for (const e in this.laid) if (g.walks[e] === undefined) { this.laid[e].els.forEach((el) => el.remove()); delete this.laid[e]; }
     for (const [n, b] of Object.entries(g.buildings)) {
       const key = `${b.s}${b.l}${b.senior ? "s" : b.guard ? "g" : ""}${b.paint ? "p" : ""}`, was = this.built[n]?.key?.slice(0, 2);
       if (this.built[n]?.key === key) continue;
@@ -263,6 +265,17 @@ export class Board {
 
   /* ---------- places you can click right now ---------- */
 
+  // What each free corner would earn, shown when you point at it. tips: { node: text }
+  corners(tips) {
+    for (const n in this.cornerEls) if (!tips[n]) { this.cornerEls[n].remove(); delete this.cornerEls[n]; }
+    for (const n in tips) {
+      const p = this.geo.nodes[n];
+      if (!this.cornerEls[n]) this.gCorners.append((this.cornerEls[n] = s("circle", { cx: p.x * U, cy: p.y * U, r: 17 })));
+      if (this.tips[n] !== tips[n]) { this.cornerEls[n].dataset.tip = tips[n]; if (this.spotEls?.["dorm" + n]) this.spotEls["dorm" + n].dataset.tip = tips[n]; }
+    }
+    this.tips = tips;
+  }
+
   // groups: [["dorm", [ids]], ...] with kinds dorm, walk, landmark (node or edge indexes) or hex. quiet: places you
   // may use without having asked to; they only show under the pointer, and always ask before anything is built.
   spots(groups, color = "#fff", quiet = false) {
@@ -285,6 +298,7 @@ export class Board {
       for (const id of ids) {
         const { x, y, line } = this.spotAt(kind, id);
         const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "guard", "senior", "scrub"].includes(kind) ? 30 : 15}"/>`);
+        if (kind === "dorm" && this.tips[id]) el.dataset.tip = this.tips[id];
         el.addEventListener("click", () => { if (!this.dragged) this.pick(kind, id); });
         this.spotEls[kind + id] = el;
         this.gSpots.append(el);

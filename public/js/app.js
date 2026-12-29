@@ -1,5 +1,5 @@
 // The page: home, lobby and table. It draws whatever state the server sends and sends back moves.
-import { geoOf, RES, LIMIT, spots, canRob, canAfford, rate, total, has, pips, count, waiting, costOf, handLimit, guardsOf, allGuards, rivals, weekOf, PROGRAMS, PROGRAM_COST, perkBlocked } from "../game/engine.js";
+import { geoOf, RES, LIMIT, spots, canRob, canAfford, rate, total, has, pips, count, waiting, costOf, handLimit, prospects, guardsOf, allGuards, rivals, weekOf, PROGRAMS, PROGRAM_COST, perkBlocked } from "../game/engine.js";
 import { PLACES, CAMPUS } from "../game/places.js";
 import { sizeFor, hexCount, SIZES } from "../game/board.js";
 import { RESOURCE, PIECE, PROGRAM, PERK, CARDS, HONOR, AWARD, SEAT, SHOUTS, ICONS } from "../game/theme.js";
@@ -70,6 +70,13 @@ document.addEventListener("animationstart", (e) => {
 const gear = h("button.icon-btn", { title: "Settings", html: icon("gear") });
 const LEVELS = [{ value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }];
 const skill = new Kit.Segmented(h("div"), { options: LEVELS, value: store.opt("bots", "medium"), label: "Bot skill", onChange: (v) => setSkill(v) });
+const SPEEDS = [{ value: "normal", label: "Normal" }, { value: "fast", label: "Fast" }, { value: "instant", label: "Instant" }];
+const speed = new Kit.Segmented(h("div"), { options: SPEEDS, value: store.opt("speed", "normal"), label: "Bot speed", onChange: (v) => setSpeed(v) });
+function setSpeed(v) { // the same, for how long bots pause between moves
+  store.setOpt("speed", v);
+  speed.set(v);
+  if (S?.seats[me()]?.host) net.send({ t: "opts", opts: { speed: v } });
+}
 function setSkill(v) { // remembered for your next rooms, and changes this one if you are its host
   store.setOpt("bots", v);
   skill.set(v);
@@ -85,6 +92,7 @@ Kit.settings({
     { icon: "camera", label: "Photo cards", text: true, toggle: setting("cards", (v) => { if (!v && ui) placeCard(-1); }) },
     { icon: "clap", label: "8-Clap sound", text: true, toggle: setting("clap") },
     { icon: "bot", label: "Bot skill", text: true, el: skill.el },
+    { icon: "clock", label: "Bot speed", text: true, el: speed.el },
   ] }],
   look: true, sound: true,
 });
@@ -197,7 +205,8 @@ function receive(next) {
   const was = S;
   S = next;
   S.at = performance.now();
-  if (made && S.seats[me()]?.host) { made = false; if (S.opts.bots !== store.opt("bots", "medium")) setSkill(store.opt("bots", "medium")); }
+  watchUndo();
+  if (made && S.seats[me()]?.host) { made = false; if (S.opts.bots !== store.opt("bots", "medium")) setSkill(store.opt("bots", "medium")); if ((S.opts.speed || "normal") !== store.opt("speed", "normal")) setSpeed(store.opt("speed", "normal")); }
   if (me() >= 0 && !G() && colored !== S.code) { // your color from last time, unless another person has it
     colored = S.code;
     const c = store.opt("color", null);
@@ -227,6 +236,14 @@ function cues(old) {
   }
   const up = (x) => x.phase === "setup" && x.turn === me() && x.setup.step === "dorm";
   if (up(g) && !up(old)) sound.fx("turn");
+  if (old.turn === me() && g.turn !== me() && old.phase === "main" && g.phase !== "over") sound.fx("end");
+  const p = g.players[me()], q = old.players[me()];
+  if (p?.buzz > q?.buzz && g.events.some((e) => e.id > old.eventId && e.t === "yield")) sound.fx("buzz", { wait: 1.2 }); // a landmark paid
+  if (g.rivalry && old.rivalry && g.rivalry.left < old.rivalry.left) { // the rivals come closer
+    const near = g.players.length;
+    if (g.rivalry.left <= near && old.rivalry.left > near) sound.fx("rivals", { gain: 0.8, wait: 0.5 });
+    else if (rivalStep(g) > rivalStep(old)) sound.fx("march", { gain: 0.6, wait: 0.4 });
+  }
 }
 
 /* ---------- chat, in the lobby and at the table ---------- */
@@ -271,7 +288,7 @@ function lobby() {
   }
   if (lob.chat.pour().some((c) => c.seat !== me())) sound.fx("chat");
   const people = S.seats.filter((s) => !s.bot && s.on).length;
-  if (people > lob.people) sound.fx("offer"); // someone knocks and comes in
+  if (people > lob.people) sound.fx("join"); // someone knocks and comes in
   lob.people = people;
   const typing = document.activeElement?.classList.contains("seat-name") && document.activeElement;
   if (!typing) lobbySeats(); // don't pull the box out from under someone changing their name
@@ -334,6 +351,7 @@ function lobbyRoom() {
         tile("friendly", !!o.friendly, "Friendly Trojan", "The Trojan can't hit anyone still on 2 points", ico("helmet"), () => set({ friendly: !o.friendly })),
         n >= 5 && tile("passing", !!o.passing, "Passing period", "Ask to build at the end of someone else's turn", ico("hand"), () => set({ passing: !o.passing }))),
       S.seats.some((s) => s.bot) && row("bot", "Bot skill", "The host can change this during the game too, in Settings", seg("Bot skill", LEVELS, o.bots || "medium", setSkill)),
+      S.seats.some((s) => s.bot) && row("clock", "Bot speed", "How long bots pause between moves. The host can change this during the game too, in Settings", seg("Bot speed", SPEEDS, o.speed || "normal", setSpeed)),
       row("trophy", "Points to graduate", "First to this many on their own turn wins", h("div.stepper", {}, step(-1, "Fewer", o.points <= 6), h("b", {}, o.points), step(1, "More", o.points >= 18))),
       row("clock", "Turn timer", "When it runs out, the turn ends by itself", seg("Timer", [{ value: "0", label: "Off" }, { value: "45", label: "45s" }, { value: "90", label: "90s" }, { value: "150", label: "150s" }], o.timer, (v) => set({ timer: Number(v) })))),
     h("footer.lobby-start", {}, host
@@ -360,7 +378,7 @@ function table() {
   sound.load();
   ui = {
     at: {},
-    stage: h("div.stage"), offers: h("div.offers"), place: h("div.placecard.panel", { hidden: true }),
+    stage: h("div.stage"), offers: h("div.offers"), place: h("div.placecard.panel", { hidden: true, onclick: () => shutPlace() }),
     feed: h("div.feed", { role: "log", "aria-live": "polite", "aria-label": "Game log" }), chat: chatPanel(true), bank: h("div.bank.panel"), track: h("div.track", { hidden: true }), extra: h("div.extra", { hidden: true }), players: h("ul.players"),
     tip: h("div.lesson.panel", { hidden: true }), trade: h("div.trade"), dice: h("button.dice", { onclick: () => act("roll") }), status: h("div.status.panel"), timer: h("div.timer.panel", { "data-tip": "Time left" }),
     hand: h("div.hand.panel"), actions: h("div.actions"),
@@ -374,19 +392,21 @@ function table() {
     onSpot, confirm: () => show.confirm, onPick: () => drawStatus(),
     onHex: (i, el, hover) => { // hovering waits a moment, so crossing the board doesn't flash a card for every hex
       clearTimeout(ui.placeOn);
-      if (!hover) return placeCard(i);
+      if (!hover) return i === ui.placeShut ? (ui.placeShut = null) : placeCard(i); // tapping the same hex again closes it
       if (show.cards && !ui.stage.classList.contains("choosing")) ui.placeOn = setTimeout(() => placeCard(i, true), ui.place.hidden ? 450 : 80);
     },
   });
 }
 
+const STATUS_H = 50; // room for two lines, the same as .status in the stylesheet
 function layout() { // keep the board clear of the panels
   const high = (el) => el?.offsetHeight || 0, small = narrow(), list = high(ui.players), top = list + (small && high(ui.track) ? high(ui.track) + 6 : 0), dock = high($(".dock-row")) + high(ui.status);
   document.documentElement.style.setProperty("--list-h", list + "px");
   document.documentElement.style.setProperty("--row-h", high($(".dock-row")) + "px");
   document.documentElement.style.setProperty("--players-h", top + "px");
   document.documentElement.style.setProperty("--dock-h", dock + 28 + "px");
-  const pad = small ? { top: 62 + top, right: 4, bottom: dock + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: dock + 22, left: ui.track.hidden ? 56 : 92 };
+  const rest = high($(".dock-row")) + STATUS_H; // not the status bar's real height: a longer message must never resize the map
+  const pad = small ? { top: 62 + top, right: 4, bottom: rest + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: rest + 22, left: ui.track.hidden ? 56 : 92 };
   if (JSON.stringify(pad) !== JSON.stringify(board.pad)) { board.pad = pad; if (!board.moved) board.fit(false); }
 }
 
@@ -403,6 +423,7 @@ async function update() {
   await b.setup(g);
   if (b !== board) return;
   b.update(g);
+  drawCorners();
   setSpots();
   events();
   dialogs();
@@ -452,6 +473,7 @@ function nextUp(g) {
 const TOOL_TIP = { guard: "Keeps the Trojan out of one building, and counts on game day", senior: "Promote a guard: counts for 1 more, and stays on after game day", scrub: "Cleans the paint off, so it pays again" };
 let menu = null; // which of the two buttons above the action bar is open: "guards" or "programs"
 const TOOLS = ["guard", "senior", "scrub"], STEPS = 7;
+const rivalStep = (g) => Math.min(STEPS - 1, Math.floor((1 - g.rivalry.left / weekOf(g.players.length)) * STEPS)); // how far down the track they are
 const progGrid = (p) => h("span.prog-grid", {}, [2, 1, 0].flatMap((l) => PROGRAMS.map((k) => h("i", { class: `${k} ${p.programs[k] > l ? "on" : ""}` }))));
 const progTip = (p) => PROGRAMS.map((k) => `${PROGRAM[k].name}\t${p.programs[k]} of 3`).join("\n");
 const growable = (g, p, k) => myTurn() && g.phase === "main" && p.programs[k] < 3 && p.buzz >= PROGRAM_COST[p.programs[k]];
@@ -461,19 +483,20 @@ function drawRivalry() {
   const g = G(), R = g.rivalry, p = g.players[me()];
   ui.track.hidden = !R; ui.extra.hidden = !R || !p;
   if (!R) return;
-  const have = allGuards(g), need = rivals(g), all = weekOf(g.players.length), safe = have >= need, at = Math.min(STEPS - 1, Math.floor((1 - R.left / all) * STEPS));
+  const have = allGuards(g), need = rivals(g), safe = have >= need, at = rivalStep(g);
   // The rivals walk down the left edge. The last step is game day.
-  ui.track.dataset.tip = `Game day in\t${plural(R.left, "turn")}\nRivals coming\t${need}\nGuards posted\t${have}\n${g.players.map((_, i) => `${S.seats[i].name}\t${guardsOf(g, i)}`).join("\n")}`;
+  const each = g.players.map((_, i) => guardsOf(g, i)), most = Math.max(...each), ahead = each.flatMap((n, i) => (n === most ? [S.seats[i].name] : []));
+  ui.track.dataset.tip = `Game day in\t${plural(R.left, "turn")}\nRivals coming\t${need}\nGuards, all together\t${have}\n${g.players.map((_, i) => `${S.seats[i].name}\t${each[i]}`).join("\n")}\n${safe ? `The Bear is safe so far. ${ahead.length > 1 ? "Tied for most guards, so 2 Buzz each" : `The pin would go to ${ahead[0]}`}` : `${need - have} more needed between you all, or nobody gets a pin and whoever has the fewest is painted`}`;
   ui.track.className = `track ${safe ? "safe" : ""} ${R.left <= g.players.length ? "soon" : ""}`;
   paint(ui.track, Array.from({ length: STEPS }, (_, i) => h("span.step", { class: i === at ? "at" : i < at ? "past" : "" }, h("i"), i === at && h("span.versus", {}, h("span.raid", {}, art("trojan"), h("b", {}, need)), h("span.held", {}, ico("shield"), h("b", {}, have))))),
     h("span.step.goal", {}, h("i"), h("b", {}, R.left)));
   if (!p) return;
   const placing = TOOLS.includes(mode), painted = spots.scrub(g, me()).length > 0;
   const tool = (kind) => {
-    const cost = costOf(g, me(), kind), why = !spots[kind](g, me()).length ? { guard: "All your buildings are guarded", senior: "Post a guard first", scrub: "Nothing of yours is painted" }[kind] : !canAfford(g, me(), kind) ? "Not enough cards" : "", can = usable(g, kind);
-    return h("button.build", { "data-k": kind, class: can ? "can" : "", disabled: !can, "aria-label": PIECE[kind].name,
-      "data-tip": `${PIECE[kind].name}\n${Object.entries(cost).filter(([, n]) => n).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${TOOL_TIP[kind]}${why ? `\n${why}` : ""}`,
-      onclick: () => { menu = null; setMode(kind); } }, art(kind), h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, () => h("i", { class: r })))));
+    const cost = costOf(g, me(), kind), why = !spots[kind](g, me()).length ? { guard: "All your buildings are guarded", senior: "Post a guard first", scrub: "Nothing of yours is painted" }[kind] : !canAfford(g, me(), kind) ? "Not enough cards" : "", can = usable(g, kind), short = why === "Not enough cards" && myTurn() && g.phase === "main" && !g.freeWalks;
+    return h("button.build", { "data-k": kind, class: can ? "can" : "", disabled: !can && !short, "aria-label": PIECE[kind].name,
+      "data-tip": `${PIECE[kind].name}\n${costRows(cost)}\n${TOOL_TIP[kind]}${short ? `\n${askFor(cost)}` : why ? `\n${why}` : ""}`,
+      onclick: () => { menu = null; if (short) { drawRivalry(); openTrade({ want: missing(cost) }); } else setMode(kind); } }, art(kind), costDots(cost));
   };
   const program = (k) => {
     const x = PROGRAM[k], l = p.programs[k], can = growable(g, p, k);
@@ -524,14 +547,23 @@ function hint() {
 // "Place a dorm" shows the dorm. While you pick a spot the picture is of what you are placing.
 const hintArt = (x) => (mode && myTurn() ? [art(mode), " ", x] : rich(x, { pieces: true }));
 
+const takeBack = () => { if (!S.undo) return; S.undo = null; mode = null; act("undo"); drawStatus(); };
+let undoEnds, undoFor = {}; // the button goes away by itself when time is up
+function watchUndo() {
+  clearTimeout(undoEnds);
+  if (S.undo && undoFor.id !== G().eventId) undoFor = { id: G().eventId, ms: S.undo.ms }; // later updates must not restart its countdown
+  if (S.undo) undoEnds = setTimeout(() => { S.undo = null; if (ui && G()) drawStatus(); }, S.undo.ms);
+}
+
 function drawStatus() {
   const g = G(), mine = waiting(g).includes(me()), at = g.phase === "over" ? g.winner : g.phase === "passing" ? g.passing.seat : g.turn;
   const pick = g.phase === "steal" && myTurn() && g.victims.map((i) => h("button.btn.sm.pulse", { onclick: () => act("steal", { from: i }) }, avatar(i), S.seats[i].name, h("span.muted", {}, g.players[i].handN)));
   ui.status.classList.toggle("mine", mine);
   ui.status.classList.toggle("call", mine && (g.phase !== "main" || !!g.freeWalks || !!mode)); // it grows and shrinks while the game can't go on without you
   paint(ui.status, avatar(at),
-    h("span.hint", {}, board?.picked != null ? "Tap the button to confirm" : hintArt(hint())), ...(pick || []),
+    h("span.hint", {}, board?.picked != null ? (board.picked.kind === "dorm" ? earns(board.picked.id) : "Tap the button to confirm") : hintArt(hint())), ...(pick || []),
     ...(g.freeWalks && myTurn() ? [h("button.icon-btn.sm", { title: "Skip free walks", onclick: () => act("end"), html: icon("x") })] : []),
+    ...(S.undo ? [h("button.icon-btn.sm.undo", { "data-k": `undo${g.eventId}`, title: `Take back the ${PIECE[S.undo.kind].name.toLowerCase()} (Z)`, style: { "--ms": `${undoFor.ms}ms` }, onclick: takeBack, html: icon("reset") })] : []),
     ...(me() < 0 ? [h("span.chip", {}, ico("eye"), "Watching")] : []));
   ui.timer.hidden = S.clock == null;
 }
@@ -583,18 +615,20 @@ function drawOffers() {
   const row = (side, face, arrow, cards) => h("div.trade-row", { class: side }, h("span.trade-who", {}, face, ico(arrow)),
     RES.filter((r) => cards[r]).map((r) => h("span.hcard", { class: `${r} ${fan(cards[r])}`, "data-tip": RESOURCE[r].name }, ico(RESOURCE[r].icon), h("b", {}, cards[r]))));
   const btn = (name, on, tip, onclick, { call, ...more } = {}) => h("button.build", { class: `${on ? "can" : ""} ${call ? "pulse" : ""}`, disabled: !on, "data-tip": tip, "aria-label": tip.split("\n")[0], onclick, ...more }, ico(name));
+  const SAYS = { yes: ["check", "yes"], no: ["x", "no, or doesn't have it"], wait: ["hourglass", "thinking"] };
+  const reply = (o, i, mine) => { const a = o.to[i], [name, says] = SAYS[a], c = seatColor(i), tip = `${S.seats[i].name}: ${says}${mine && a === "yes" ? "\nTap to trade" : ""}`; // one tile a player, in their color, with their answer on it
+    return h("button.reply", { "data-k": `to${i}`, class: `${a} ${mine && a === "yes" ? "pulse" : ""}`, disabled: !mine || a !== "yes", "data-tip": tip, "aria-label": tip.split("\n")[0], style: { "--c": c.color, "--ink": c.ink }, onclick: () => act("deal", { id: o.id, with: i }) }, ico(name)); };
   paint(ui.offers, ...g.offers.filter((o) => o.to[me()] !== "no").map((o) => {
     const asked = o.to[me()], mine = o.from === me(), able = asked && has(g.players[me()].hand, o.want), people = Object.keys(o.to).map(Number);
     const shut = folded.has(o.id), fold = () => { shut ? folded.delete(o.id) : folded.add(o.id); drawOffers(); };
     return h("div.offer", { "data-k": `offer${o.id}`, role: "group", "aria-label": mine ? "Your offer" : `Offer from ${S.seats[o.from].name}` },
-      h("header.panel", {}, asked ? [avatar(o.from), h("b", {}, S.seats[o.from].name)] : people.map(avatar),
+      h("header.panel", {}, asked ? [avatar(o.from), h("b", {}, S.seats[o.from].name)] : h("div.replies", {}, people.map((i) => reply(o, i, mine))),
         h("button.icon-btn.sm", { "data-tip": shut ? "Show" : "Fold", "aria-label": shut ? "Show the offer" : "Fold the offer", onclick: fold, html: icon(shut ? "chevron-down" : "chevron-up") })),
       !shut && h("div.offer-body.panel", {},
         asked ? row("want", avatar(o.from), "down", o.give) : row("want", ico("people"), "down", o.want),
         h("div.offer-foot", {}, asked ? row("give", avatar(me()), "up", o.want) : row("give", avatar(o.from), "up", o.give),
         h("div.offer-btns", {}, mine
-          ? [people.map((i) => btn({ yes: "check", no: "x", wait: "hourglass" }[o.to[i]], o.to[i] === "yes", `${S.seats[i].name}: ${{ yes: "yes, tap to trade", no: "no, or doesn't have it", wait: "thinking" }[o.to[i]]}`, () => act("deal", { id: o.id, with: i }), { call: o.to[i] === "yes", "data-k": `to${i}`, style: { "--c": seatColor(i).color } })),
-            btn("pencil", true, "Change it", () => openTrade(o)), btn("x", true, "Withdraw", () => act("cancel", { id: o.id }))]
+          ? [btn("pencil", true, "Change it", () => openTrade(o)), btn("x", true, "Withdraw", () => act("cancel", { id: o.id }))]
           : asked && [o.from === g.turn && btn("pencil", true, "Counter", () => openTrade({ give: o.want, want: o.give })),
             btn("x", true, "Decline", () => act("answer", { id: o.id, yes: false }), { call: !able }),
             btn("check", able && asked !== "yes", asked === "yes" ? "You said yes" : able ? "Accept" : "You don't have the cards", () => act("answer", { id: o.id, yes: true }), { call: able && asked === "wait", "aria-pressed": String(asked === "yes") })]))));
@@ -630,6 +664,10 @@ function drawHand() {
   ui.counts = { ...p.hand };
 }
 
+// What a thing costs next to what you hold: "Research 1 of 3". On the button, squares you can't fill yet are hollow.
+const costRows = (cost) => Object.entries(cost).filter(([, n]) => n).map(([r, n]) => { const have = Math.min(n, G().players[me()].hand[r]); return `${RESOURCE[r].name}\t${have < n ? `${have} of ${n}` : `${n} \u2713`}`; }).join("\n");
+const costDots = (cost) => h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, (_, i) => h("i", { class: `${r} ${i < G().players[me()].hand[r] ? "" : "need"}` }))));
+const askFor = (cost) => { const m = Object.entries(missing(cost)).filter(([, n]) => n); return m.length ? `Tap to trade for ${m.map(([r, n]) => `${n} ${RESOURCE[r].name}`).join(m.length > 2 ? ", " : " and ")}` : ""; };
 const missing = (cost) => Object.fromEntries(RES.map((r) => [r, Math.max(0, (cost[r] || 0) - G().players[me()].hand[r])]));
 
 // After a quiet while on your turn the hourglass asks too, even when there is still something you could buy.
@@ -649,10 +687,9 @@ function drawActions() {
     const pay = canAfford(g, me(), what), room = buy || !build || spots[kind](g, me()).length > 0;
     const why = !left ? "None left" : !room ? "Nowhere to put one yet" : !pay ? "Not enough cards" : "";
     const short = why === "Not enough cards" && build && g.phase === "main";
-    const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${Object.entries(cost).filter(([, n]) => n).map(([r, n]) => `${RESOURCE[r].name}\t${n}`).join("\n")}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build ? `\n${why}` : ""}${short ? "\nTap to trade for the rest" : ""}`;
+    const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${costRows(cost)}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build && !short ? `\n${why}` : ""}${short ? `\n${askFor(cost)}` : ""}`;
     return h("button.build", { "data-kind": kind, class: on || (build && !why && !g.freeWalks) ? "can" : "", "aria-pressed": String(on), "aria-label": p.name, "data-tip": tip, disabled: !build || !!g.freeWalks || (!!why && !short), onclick: () => (short ? openTrade({ want: missing(cost) }) : buy ? act("buy") : setMode(on ? null : kind)) },
-      on ? ico("x") : buy ? ico("idcard") : art(kind, color), !on && h("b.left", {}, left),
-      h("span.cost", {}, Object.entries(cost).flatMap(([r, n]) => Array.from({ length: n }, () => h("i", { class: r })))));
+      on ? ico("x") : buy ? ico("idcard") : art(kind, color), !on && h("b.left", {}, left), costDots(cost));
   };
   const last = (name, title, type, cls, more) => h("button.build.go", { class: cls, title, "aria-label": title.replace(/ \(.*|\n.*/s, ""), onclick: () => { if (!type) return over(); if (type !== "end" || performance.now() - ui.phaseAt > 500) act(type, more?.send); }, disabled: more?.off, "aria-pressed": more?.on }, ico(name));
   const raised = !!g.players[me()].raised;
@@ -688,6 +725,21 @@ function setMode(m) {
   mode = m; draft = null;
   setSpots(); drawStatus(); drawActions(); drawRivalry(); drawTrade(); drawTip();
 }
+
+// Point at any corner that can still take a dorm to see what it would earn.
+const share = (x) => `${Math.round(x * 100)}% of rolls`;
+function drawCorners() {
+  const g = G(), tips = {};
+  if (g.phase !== "over") geoOf(g).nodes.forEach((n, i) => {
+    if (g.buildings[i] || n.near.some((m) => g.buildings[m])) return;
+    const p = prospects(g, i), on = Object.entries(p.res);
+    if (!on.length) return;
+    tips[i] = `A dorm here would earn\n${on.map(([r, nums]) => `${RESOURCE[r].name}\ton ${nums.join(" and ")}`).join("\n")}\nPays on\t${share(p.share)}${p.stop ? `\nBus stop\t${p.stop === "any" ? "3:1 for any card" : `2:1 for ${RESOURCE[p.stop].name}`}` : ""}${p.blocked ? `\nThe Trojan blocks the ${RESOURCE[p.blocked].name} for now` : ""}`;
+  });
+  board.corners(tips);
+}
+// The same in the status bar once a corner is picked, for phones, where nothing can be pointed at.
+const earns = (id) => { const p = prospects(G(), id); return h("span.earns", {}, "Earns ", Object.entries(p.res).map(([r, nums]) => h("span.rescount", {}, resIcon(r), nums.join(", "))), h("span.muted", {}, share(p.share)), p.stop && h("span.muted", { "data-tip": "Bus stop" }, ico("bus"), p.stop === "any" ? "3:1" : ["2:1", resIcon(p.stop)])); };
 
 function setSpots() {
   const g = G(), c = me() >= 0 ? seatColor(me()).color : "#fff";
@@ -825,6 +877,15 @@ function perkDialog(c, why) {
     foot: h("div.row", {}, h("button.btn.primary", { disabled: !!why, onclick: () => { act("perk", { card: c }); sheet?.close(); } }, why ? "Not right now" : "Play it")) });
 }
 
+// A photo opened by a tap closes with a tap anywhere, itself included.
+const shutPlace = () => { clearTimeout(ui.placeOff); ui.place.hidden = true; };
+document.addEventListener("pointerdown", (e) => {
+  if (!ui?.place) return;
+  const open = !ui.place.hidden && ui.place.classList.contains("tapped");
+  ui.placeShut = open ? ui.placeAt : null;
+  if (open && !ui.place.contains(e.target)) shutPlace();
+}, true);
+
 async function placeCard(i, hover) {
   clearTimeout(ui.placeOff);
   if (i < 0) { ui.placeOff = setTimeout(() => (ui.place.hidden = true), 120); return; }
@@ -832,7 +893,7 @@ async function placeCard(i, hover) {
   if (ui.placeAt !== i || ui.place.hidden) {
     ui.placeAt = i;
     const art = h("div.art", { class: r.name.toLowerCase() }, src && h("img", { src, alt: p.name }));
-    ui.place.replaceChildren(art, h("div.place-text", {},
+    ui.place.replaceChildren(art, h("button.icon-btn.place-x", { "aria-label": "Close", html: icon("x") }), h("div.place-text", {},
       h("h3", {}, p.name), h("p", {}, p.note),
       h("div.place-row", {}, h("span.chip.tint", { style: { "--c": r.color, "--ink": r.ink } }, ico(r.icon), r.name),
         x.num ? h("span.muted", {}, `Rolls ${x.num}, ${pips(x.num)} in 36`) : h("span.muted", {}, "Pays nothing"),
@@ -841,6 +902,7 @@ async function placeCard(i, hover) {
     if (!src) aerialCrop(x.place, 260, 130).then((c) => art.append(c));
   }
   ui.place.hidden = false;
+  ui.place.classList.toggle("tapped", !hover);
   if (!hover) ui.placeOff = setTimeout(() => (ui.place.hidden = true), 5000);
 }
 
@@ -901,11 +963,12 @@ function line(e) {
     case "senior": return ["shield", [w, " promoted a ", art("senior", c), "senior guard"]];
     case "perk": return [PROGRAM[e.program].icon, [w, e.card ? [" drew ", chip("perk", PERK[e.card].icon), PERK[e.card].name] : [" drew a ", chip("perk", "cards"), "perk card"]]];
     case "perkplay": return [PERK[e.card].icon, [w, " played ", chip("perk", PERK[e.card].icon), PERK[e.card].name]];
+    case "undo": return ["reset", [w, " took back the ", rich(PIECE[e.kind].name.toLowerCase(), { pieces: true })]];
     case "scrub": return ["brush", [w, " scrubbed off the paint"]];
     case "program": return [PROGRAM[e.name].icon, [w, " grew ", chip("program-chip", PROGRAM[e.name].icon), `${PROGRAM[e.name].name} to level ${e.level}`]];
     case "gameday": return e.held
-      ? ["star", [`Game day: ${e.guards} guards held off ${e.need} rivals. `, e.top.map((i, k) => [k ? ", " : "", who(i)]), e.top.length > 1 ? " get 2 Buzz each" : e.top[0] === me() ? " get a Bear Defender pin" : " gets a Bear Defender pin"]]
-      : ["trojan", [`Game day: ${e.need} rivals against ${plural(e.guards, "guard")}. `, e.painted.length ? ["Painted: ", e.painted.map((n, k) => [k ? ", " : "", who(G().buildings[n].s)])] : "Nothing left to paint"]];
+      ? ["star", [`Game day: ${plural(e.guards, "guard")} held off ${plural(e.need, "rival")}. `, e.top.map((i, k) => [k ? ", " : "", who(i)]), e.top.length > 1 ? " get 2 Buzz each" : e.top[0] === me() ? " get a Bear Defender pin" : " gets a Bear Defender pin"]]
+      : ["trojan", [`Game day: ${plural(e.need, "rival")} against ${plural(e.guards, "guard")}. Too few, so no pin. `, e.painted.length ? ["Painted: ", e.painted.map((n, k) => [k ? ", " : "", who(G().buildings[n].s)])] : "Nothing left to paint"]];
     case "buy": return ["idcard", [w, " bought a ", e.card ? picture((CARDS[e.card] || HONOR[e.card]).name) : chip("deck", "idcard"), e.card ? (CARDS[e.card] || HONOR[e.card]).name : "BruinCard"]];
     case "play": return [CARDS[e.card].icon, [w, " played ", chip("deck", CARDS[e.card].icon), CARDS[e.card].name, e.res ? [" for ", resIcon(e.res)] : ""]];
     case "took": return ["gift", [w, " took ", total(e.cards) ? cardsRow(e.cards) : "nothing"]];
@@ -913,7 +976,7 @@ function line(e) {
     case "steal": return ["hand", [w, " took ", e.res ? resIcon(e.res) : chip("back", "cards"), " from ", who(e.from)]];
     case "discard": return ["trash", [w, " discarded ", h("span.rescount", {}, `${e.n} `, chip("back", "cards"))]];
     case "bank": return ["landmark", [w, " swapped ", cardsRow({ [e.give]: e.n }), " for ", cardsRow({ [e.get]: 1 })]];
-    case "trade": return ["swap", [w, " gave ", who(e.with), cardsRow(e.give), " for ", cardsRow(e.want)]];
+    case "trade": return ["swap", [w, " gave ", who(e.with), " ", cardsRow(e.give), " for ", cardsRow(e.want)]];
     case "den": return ["paw", [w, e.seat === me() ? " hold The Den" : " holds The Den"]];
     case "longest": return ["walk", [w, e.seat === me() ? " have" : " has", ` the Longest Bruin Walk, ${e.n}`]];
     case "passing": return ["hand", ["Passing period: ", w]];
@@ -945,6 +1008,9 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // The log tells what happened. On a phone it is folded away, so there a short message says it instead.
 const note = (text, tone) => { if (narrow() && !ui.side.classList.contains("open")) { Kit.toast(text, tone); const t = rich(text); if (t !== text) $(".toasts > .toast:last-child > span:last-of-type")?.replaceChildren(...t); } };
 
+let perkAt = 0; // a perk that posts a guard, scrubs or moves the Trojan has that in its own sound already
+const perked = () => performance.now() - perkAt < 120;
+
 function react(e) {
   const g = G(), gain = e.seat === me() ? 1 : 0.55, say = (name, wait = 0) => sound.fx(name, { gain, wait }); // other people's moves are quieter
   switch (e.t) {
@@ -963,19 +1029,28 @@ function react(e) {
       break;
     case "clap": if (show.clap) sound.eightClap(); shout("8-Clap!"); fly([innerWidth / 2, 90], e.seat, "spirit", 1); break;
     case "walk": case "dorm": case "landmark": say(e.t); break;
-    case "guard": case "senior": say("bruin"); break;
-    case "perk": say("buy"); if (e.seat === me() && e.card) note(`You drew ${PERK[e.card].name}`, "good"); break;
-    case "perkplay": say("award"); if (e.seat !== me()) note(`${S.seats[e.seat].name} played ${PERK[e.card].name}`, "info"); break;
-    case "scrub": say("yes"); break;
-    case "program": say("award"); break;
-    case "gameday": shout(e.held ? "The Bear is safe!" : "Paint everywhere!"); sound.fx(e.held ? "award" : "raid", { wait: 0.2 }); break;
+    case "guard": if (!perked()) say("guard"); break;
+    case "senior": say("senior"); break;
+    case "perk": say("perk", 0.75); /* after the program or the dice that earned it */ if (e.seat === me() && e.card) note(`You drew ${PERK[e.card].name}`, "good"); break;
+    case "perkplay": perkAt = performance.now(); say(e.card); if (e.seat !== me()) note(`${S.seats[e.seat].name} played ${PERK[e.card].name}`, "info"); break;
+    case "scrub": if (!perked()) say("scrub"); break;
+    case "program": say(e.name); break;
+    case "undo": say("undo"); break;
+    case "gameday": { // everyone's guards count together, so say how it added up and why there is or isn't a pin
+      const names = e.top.map((i) => (i === me() ? "you" : S.seats[i].name)).join(" and ");
+      shout(e.held ? "The Bear is safe!" : "Paint everywhere!", `${plural(e.guards, "guard")} between you all, ${plural(e.need, "rival")}. ${!e.held ? "Too few, so nobody gets a pin" : e.top.length > 1 ? `A tie for most guards: 2 Buzz each for ${names}` : `Most guards: a pin for ${names}`}`);
+      sound.fx(e.held ? "safe" : "painted", { wait: 0.1 });
+      if (e.held && e.top.length === 1 && e.top[0] === me()) sound.fx("pin", { wait: 1.7 });
+      break;
+    }
     case "discard": say("discard"); pass(cardAt(e.seat), cardAt("bank"), null, e.n); break;
     case "bank": say("bank"); pass(cardAt(e.seat, e.give), cardAt("bank", e.give), e.give, e.n); pass(cardAt("bank", e.get), cardAt(e.seat, e.get), e.get, 1, 350); break;
     case "took": for (const r of RES) if (e.cards[r]) { // First Pass takes from everyone, the Activities Fair from the bank
       if (e.all) g.players.forEach((_, i) => i !== e.seat && pass(cardAt(i, r), cardAt(e.seat, r), r, 1));
       else pass(cardAt("bank", r), cardAt(e.seat, r), r, e.cards[r]);
     } break;
-    case "robber": sound.fx("trojan"); break;
+    case "robber": sound.fx("trojan", { wait: perked() ? 1 : 0 }); break;
+    case "short": sound.fx("no", { wait: 0.9 }); break;
     case "passing": say("passing"); break;
     case "turn": if (e.seat === me()) { sound.fx("turn"); if (document.hidden) document.title = "Your turn! Westwood"; } break;
     case "steal": sound.fx("steal", { gain: [e.seat, e.from].includes(me()) ? 1 : 0.55, wait: 0.35 }); pass(cardAt(e.from, e.res), cardAt(e.seat, e.res), e.res, 1); if (e.from === me()) note(`${S.seats[e.seat].name} took ${e.res ? RESOURCE[e.res].name : "a card"} from you`, "warn"); break;
@@ -985,7 +1060,7 @@ function react(e) {
       break;
     case "play": say(e.card === "joe" ? "bruin" : e.card); if (e.seat !== me()) note(`${S.seats[e.seat].name} played ${CARDS[e.card].name}${e.res ? `: ${RESOURCE[e.res].name}` : ""}`, "info"); break;
     case "buy": say("buy"); if (e.seat === me() && e.card) note(`You drew ${(CARDS[e.card] || HONOR[e.card]).name}`, "good"); break;
-    case "den": case "longest": shout(e.t === "den" ? AWARD.den.name : AWARD.longest.name); sound.fx("award", { wait: 0.3 }); break;
+    case "den": case "longest": shout(e.t === "den" ? AWARD.den.name : AWARD.longest.name); sound.fx(e.t, { wait: 0.3 }); break;
     case "offer": if (e.seat !== me() && g.offers.some((o) => o.to[me()] === "wait")) sound.fx("offer"); break;
     case "win": sound.fx("win", { wait: 0.5 }); if (show.clap) sound.eightClap(6.3); break;
   }
@@ -1029,10 +1104,10 @@ function pass(from, to, res, n = 0, wait = 0) {
   }
 }
 
-function shout(text) {
-  const el = h("div.shout", {}, text);
+function shout(text, more) {
+  const el = h("div.shout", { class: more ? "long" : "" }, text, more && h("small", {}, more));
   document.body.append(el);
-  setTimeout(() => el.remove(), 2100);
+  setTimeout(() => el.remove(), more ? 5200 : 2100);
 }
 
 /* ---------- keys ---------- */
@@ -1043,11 +1118,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "f" && document.fullscreenEnabled) return fullscreen();
   if (!ui || !G() || sheet) return;
   const g = G(), k = e.key.toLowerCase(), press = (sel) => { const b = $(sel, ui.actions); if (b && !b.disabled) b.click(); };
-  if (k === "escape") { if (board.unpick()) return; if (menu) { menu = null; return drawRivalry(); } if (mode) setMode(null); else if (draft) endTrade(); }
+  if (k === "escape") { if (board.unpick()) return; if (ui.place.classList.contains("tapped") && !ui.place.hidden) return shutPlace(); if (menu) { menu = null; return drawRivalry(); } if (mode) setMode(null); else if (draft) endTrade(); }
   else if (k === "enter" && ready() && !e.target.closest(".trade-side")) { e.preventDefault(); sendOffer(); }
   else if (k === "enter" && board.picked !== null) { e.preventDefault(); board.commit(); }
   else if (k === "r" && myTurn() && g.phase === "roll") act("roll");
   else if (k === "e" && (canBuild())) act("end");
+  else if (k === "z") takeBack();
   else if (k === "t") press(".swap");
   else if (k === "c") board.fit();
   else if ("56".includes(k) && !ui.extra.hidden) $(`[data-k=${k === "5" ? "guards" : "programs"}]`, ui.extra).click();

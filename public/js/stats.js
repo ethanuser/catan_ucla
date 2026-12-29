@@ -2,20 +2,27 @@
 import { RES, count } from "../game/engine.js";
 import { RESOURCE, AWARD, HONOR, PROGRAM } from "../game/theme.js";
 import { h, ico, plural } from "./ui.js";
+import { art } from "./art.js";
 
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 const clock = (ms) => { const s = Math.round(ms / 1000), m = Math.floor(s / 60); return m > 59 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s % 60).padStart(2, "0")}`; };
+
+// Every column looks like the thing it counts: card colors for cards, the real pieces, the Trojan's red.
+const LOOK = { cards: "as-back", dice: "as-die", center: "as-die", plus: "as-back", clap: "spirit", idcard: "deck", paw: "deck", ticket: "deck", bolt: "as-buzz", trophy: "as-honor", star: "as-honor", crown: "as-honor", hand: "as-raid", trojan: "as-raid", trash: "as-raid", cone: "as-construction" };
+const PLAIN = "#c9ced6", PIECES = { dorm: "dorm", landmark: "landmark", walk: "walk", shield: "guard" };
+const look = (c) => c.res || c.cls || LOOK[c.icon] || "";
+const face = (c) => h("span.col-ico", { class: `${look(c)} ${!c.cls && PIECES[c.icon] ? "piece" : ""}` }, !c.cls && PIECES[c.icon] ? art(PIECES[c.icon], PLAIN) : ico(c.res ? RESOURCE[c.res].icon : c.icon));
 
 // One row per player, one column per number. A bar behind each number shows it against the best in its column.
 // cols: { icon or res, name, get(i) -> number, show(i) -> text, tip(i) }
 function table(ctx, order, cols) {
   cols = cols.filter(Boolean).map((c) => ({ ...c, all: ctx.g.players.map((_, i) => c.get(i)) }));
   return h("div.stat-scroll", {}, h("table.stat-table", {},
-    h("thead", {}, h("tr", {}, h("th", { "aria-label": "Player" }), cols.map((c) => h("th", { scope: "col", "data-tip": c.name, "aria-label": c.name.split("\n")[0] }, h("span.col-ico", { class: c.res || c.cls || "" }, ico(c.res ? RESOURCE[c.res].icon : c.icon)))))),
+    h("thead", {}, h("tr", {}, h("th", { "aria-label": "Player" }), cols.map((c) => h("th", { scope: "col", "data-tip": c.name, "aria-label": c.name.split("\n")[0] }, face(c))))),
     h("tbody", {}, order.map((i) => h("tr", {}, h("th", { scope: "row" }, h("span.stat-who", {}, ctx.avatar(i), h("span", {}, ctx.name(i)))),
       cols.map((c) => {
         const v = c.all[i], most = Math.max(...c.all.map(Math.abs));
-        return h("td", { class: `${v ? "" : "zero"} ${c.main ? "main" : ""}`, "data-tip": c.tip?.(i), style: { "--v": most ? Math.abs(v) / most : 0 } }, h("span", {}, c.show ? c.show(i) : v));
+        return h("td", { class: `${look(c)} ${v ? "" : "zero"} ${c.main ? "main" : ""}`, "data-tip": c.tip?.(i), style: { "--v": most ? Math.abs(v) / most : 0 } }, h("span", {}, c.show ? c.show(i) : v));
       }))))));
 }
 
@@ -97,15 +104,15 @@ export function page(which, ctx) {
       col("idcard", "BruinCards bought", (i) => sum(s[i].bought), { cls: "deck" }), col("paw", "Joe Bruins played", (i) => s[i].played.joe || 0),
       col("ticket", "Other BruinCards played", (i) => sum(s[i].played) - (s[i].played.joe || 0)), col("walk", "Walks built", (i) => c[i].walk)])),
     g.rivalry && titled("Rivalry Week", plural(g.rivalry.raids, "game day"), table(ctx, order, [
-      col("bolt", "Buzz earned", (i) => s[i].buzz), col("shield", "Guards posted", (i) => s[i].guards), col("cards", "Perk cards played", (i) => s[i].perks || 0, { cls: "perk" }), col("star", "Bear Defender pins", (i) => g.players[i].pins, { main: true }),
-      ...Object.entries(PROGRAM).map(([k, p]) => col(p.icon, `${p.name} level`, (i) => g.players[i].programs[k]))]))];
+      col("bolt", "Buzz earned", (i) => s[i].buzz), col("shield", "Guards posted", (i) => s[i].guards), col("cards", "Perk cards played", (i) => s[i].perks || 0, { cls: "perk" }), col("star", "Bear Defender pins\nThe most guards on a game day the Bear was safe", (i) => g.players[i].pins),
+      ...Object.entries(PROGRAM).map(([k, p]) => col(p.icon, `${p.name} level`, (i) => g.players[i].programs[k], { cls: `prog-face ${k}` }))]))];
   }
   const top = (k) => (i) => (g.players[i].programs?.[k] === 3 ? 2 : 0), P = g.players;
   return [titled("Points", null, table(ctx, order, [
     col("trophy", "Total points", (i) => P[i].points, { main: true }),
     col("dorm", "Points from dorms", (i) => c[i].dorm), col("landmark", "Points from landmarks", (i) => c[i].landmark * 2),
     col("idcard", "Points from hidden BruinCards", (i) => P[i].honors.length, { cls: "deck", tip: (i) => (P[i].honors.length ? P[i].honors.map((x) => HONOR[x].name).join("\n") : null) }),
-    col("paw", `${AWARD.den.name}\n${AWARD.den.what}`, (i) => (g.den === i ? 2 : 0)), col("walk", `${AWARD.longest.name}\n${AWARD.longest.what}`, (i) => (g.longest === i ? 2 : 0)),
+    col("paw", `${AWARD.den.name}\n${AWARD.den.what}`, (i) => (g.den === i ? 2 : 0), { cls: "as-honor" }), col("walk", `${AWARD.longest.name}\n${AWARD.longest.what}`, (i) => (g.longest === i ? 2 : 0), { cls: "as-honor" }),
     ...(g.rivalry ? [col("star", "Points from Bear Defender pins", (i) => P[i].pins), col("crown", "Points from finished programs", (i) => Object.keys(PROGRAM).reduce((n, k) => n + top(k)(i), 0))] : [])])),
   g.race.length > 1 && titled("The race", "points after each round", race(ctx))];
 }

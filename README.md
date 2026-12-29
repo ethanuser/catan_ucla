@@ -66,6 +66,7 @@ Small additions:
 
 - **8-Clap:** roll an 8 and you take a bonus Spirit. Can be turned off.
 - **Bot skill:** Easy, Medium (the default) or Hard, in the lobby or in Settings. The host can change it mid-game.
+- **Bot speed:** Normal, Fast or Instant, in the same places. Bots still give people time to answer a trade.
 - **Passing period:** off unless the host turns it on. With 5 or more players, raise your hand to build at the end of someone else's turn. This keeps big games moving.
 - **Map size:** 19, 30, 44 or 61 hexes. The host can go larger than the player count needs.
 - **Trading:** you can only ask for cards someone has, and anyone without them says no automatically.
@@ -92,7 +93,9 @@ Westwood's own take on a cities-and-defenders expansion, usually played to 13 po
 
 ### Building
 
-Tap a glowing spot, then tap the button that pops up to build there. Settings (top left) can turn that second tap off.
+Tap a glowing spot, then tap the button that pops up to build there. Settings (top left) can turn that second tap off. After building you have 8 seconds to take it back (Z), up to three times a turn, unless someone else has moved since.
+
+Point at a free corner to see which cards a dorm there would earn and how often. On a phone, tap the corner when you can place a dorm. Point at a build button to see which cards you still need, and tap it to start a trade asking for them.
 
 The board grows with the table: 19 hexes for up to 4 players, 30 for 5 or 6, 44 for 7 or 8.
 

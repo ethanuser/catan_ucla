@@ -884,6 +884,29 @@ export function apply(g, seat, action) {
   return g;
 }
 
+// Puts the game back to how it was before a build, keeping the log and telling it so. The room decides when that is fair.
+export function takeBack(g, was, seat, kind) {
+  const { events, eventId } = g;
+  was.players.forEach((p, i) => { p.name = g.players[i].name; }); // someone may have changed theirs meanwhile
+  for (const k in g) delete g[k];
+  Object.assign(g, was, { events, eventId });
+  log(g, "undo", { seat, kind });
+}
+
+// What a dorm on this corner would earn: the numbers each resource comes on, the share of rolls that pay, and its bus stop.
+export function prospects(g, node) {
+  const { hexes, port } = geoOf(g).nodes[node], res = {}, hits = new Set();
+  let blocked = null;
+  for (const i of hexes) {
+    const h = g.hexes[i];
+    if (!h.num) continue;
+    (res[h.res] ??= []).push(h.num);
+    if (i === g.robber) blocked = h.res; else hits.add(h.num);
+  }
+  for (const r in res) res[r].sort((a, b) => a - b);
+  return { res, blocked, share: [...hits].reduce((t, n) => t + pips(n), 0) / 36, stop: g.stops[port] ?? null };
+}
+
 /* ---------- what one seat is allowed to see ---------- */
 
 export function view(g, seat) {

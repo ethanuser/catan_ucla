@@ -1,6 +1,6 @@
 // One room: its lobby, its game and who is connected. Knows nothing about sockets or storage, so it
 // runs the same in the Cloudflare worker and in tests. The host passes in the time and random seeds.
-import { create, upgrade, apply, view, waiting, has, RES } from "../public/game/engine.js";
+import { create, upgrade, apply, takeBack, view, waiting, has, RES } from "../public/game/engine.js";
 import { next, think, SKILL } from "../public/game/bots.js";
 import { SIZES } from "../public/game/board.js";
 import { SEAT } from "../public/game/theme.js";
@@ -11,6 +11,9 @@ const AWAY_MS = 45_000;   // how long a missing player is waited for before a bo
 const OFFER_MS = 15_000;  // how long a bot keeps its trade offer open for people to answer
 const NO_TAKERS_MS = 1500; // the same, when nobody still thinking has the cards for it
 const BOT_MS = 900;
+const SPEED = { normal: 1, fast: 0.4, instant: 0.1 }; // how much of their usual pause bots take
+const BUILDS = ["walk", "dorm", "landmark", "guard", "senior", "scrub"];
+const UNDO_MS = 8000, UNDOS = 3; // how long a build can be taken back, and how often in one turn
 const KEEP_CHAT = 60;
 
 const text = (s, max) => String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -19,16 +22,17 @@ const fail = (m) => { throw new Error(m); };
 export class Room {
   constructor(code, saved) {
     Object.assign(this, {
-      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, rivalry: false, size: "auto", timer: 0, bots: "medium" },
+      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, rivalry: false, size: "auto", timer: 0, bots: "medium", speed: "normal" },
       game: null, chat: [], chatId: 0, since: 0, waitKey: "", nextId: 1, startedAt: 0, endedAt: 0,
     }, saved);
-    this.opts = { rivalry: false, size: "auto", ...this.opts }; // rooms saved before these existed
+    this.opts = { rivalry: false, size: "auto", speed: "normal", ...this.opts }; // rooms saved before these existed
+    this.undo = null; // the last build and the game before it, while it can still be taken back. Never saved
     this.game = upgrade(this.game);
     this.online = new Map(); // seat id -> open connections, never saved
   }
 
   save() {
-    const { online, isBot, ...rest } = this; // plain data only: storage refuses functions
+    const { online, isBot, undo, ...rest } = this; // plain data only: storage refuses functions
     return rest;
   }
 
@@ -89,7 +93,7 @@ export class Room {
       case "act":
         if (!this.game) fail("The game hasn't started.");
         if (!me) fail("You're watching this one.");
-        apply(this.game, i, msg.a);
+        this.act(i, msg.a, now);
         this.ended(now);
         return;
       case "chat": {
@@ -137,8 +141,9 @@ export class Room {
       case "opts": {
         hostOnly();
         const o = msg.opts || {}, cur = this.opts;
-        if (Object.keys(o).some((k) => k !== "bots")) lobbyOnly(); // bot skill may change during a game too
+        if (Object.keys(o).some((k) => !["bots", "speed"].includes(k))) lobbyOnly(); // how bots play may change during a game too
         if (Object.hasOwn(SKILL, o.bots)) cur.bots = o.bots;
+        if (Object.hasOwn(SPEED, o.speed)) cur.speed = o.speed;
         if (["campus", "shuffle"].includes(o.map)) cur.map = o.map;
         if (Number.isInteger(o.points) && o.points >= 6 && o.points <= 18) cur.points = o.points;
         if ([0, 45, 90, 150].includes(o.timer)) cur.timer = o.timer;
@@ -156,7 +161,8 @@ export class Room {
         // Anyone who closed the page in the lobby gives up their seat.
         this.seats = this.seats.filter((s) => s.bot || this.online.has(s.id));
         if (this.seats.length < 2) fail("Add a bot or invite someone first.");
-        const { timer, bots, ...opts } = this.opts;
+        const { timer, bots, speed, ...opts } = this.opts;
+        this.undo = this.undos = null;
         this.game = create({ players: this.seats.map(({ name, color }) => ({ name, color })), opts, seed });
         for (const s of this.seats) s.away = false;
         this.startedAt = now;
@@ -180,6 +186,22 @@ export class Room {
       }
       default: fail("Unknown message.");
     }
+  }
+
+  // Every move a person makes. A build can be taken back for a few seconds, as long as nobody has done anything since.
+  act(i, a, now) {
+    const g = this.game, u = this.undo, turn = `${g.round} ${g.turn} ${g.phase}`;
+    if (a?.type === "undo") {
+      if (u?.seat !== i || now > u.until + 700) fail("It's too late to take that back."); // a little grace for a slow line
+      this.undo = null;
+      this.undos = { turn: u.turn, n: u.nth };
+      return takeBack(g, u.was, i, u.kind);
+    }
+    const mine = () => (g.phase === "passing" ? g.passing.seat : ["main", "setup"].includes(g.phase) ? g.turn : -1) === i;
+    const was = BUILDS.includes(a?.type) && mine() ? structuredClone({ ...g, events: [] }) : null, nth = (this.undos?.turn === turn ? this.undos.n : 0) + 1;
+    if (!was) this.undo = null;
+    apply(g, i, a);
+    this.undo = was && nth <= UNDOS && `${g.round} ${g.turn} ${g.phase}` === turn ? { seat: i, kind: a.type, was, turn, nth, until: now + UNDO_MS } : null;
   }
 
   ended(now) { if (this.game?.phase === "over") this.endedAt ||= now; }
@@ -217,7 +239,7 @@ export class Room {
     // Bots answer trades at once; their other moves are paced so people can follow.
     const move = next(g, this.isBot, this.opts.bots || "medium");
     if (move && (["answer", "raise"].includes(move.action.type) || now >= this.since + this.pace(move))) {
-      try { apply(g, move.seat, move.action); } catch { // a bot must never freeze the table: skip the move, and the turn if it is theirs
+      try { this.undo = null; apply(g, move.seat, move.action); } catch { // a bot must never freeze the table: skip the move, and the turn if it is theirs
         if (g.phase === "main" && g.turn === move.seat && move.action.type !== "answer") { g.freeWalks = 0; apply(g, move.seat, { type: "end" }); }
         return { at: now + BOT_MS, changed: true };
       }
@@ -259,9 +281,9 @@ export class Room {
   }
 
   pace(move) {
-    const t = move.action.type;
-    if (this.game.phase === "setup") return 650;
-    return t === "end" ? 500 : t === "roll" ? 800 : BOT_MS + (this.game.events.at(-1)?.t === "roll" ? 500 : 0);
+    const t = move.action.type, k = SPEED[this.opts.speed] ?? 1;
+    if (this.game.phase === "setup") return 650 * k;
+    return k * (t === "end" ? 500 : t === "roll" ? 800 : BOT_MS + (this.game.events.at(-1)?.t === "roll" ? 500 : 0));
   }
 
   // Turn timer: the whole turn shares one budget, other decisions get a shorter one of their own.
@@ -275,6 +297,7 @@ export class Room {
   // Time is up: make the least costly legal move for them.
   hurry(i) {
     const g = this.game;
+    this.undo = null;
     if (g.phase === "main") {
       if (g.freeWalks) g.freeWalks = 0;
       apply(g, i, { type: "end" });
@@ -298,6 +321,7 @@ export class Room {
       game: this.game && view(this.game, you),
       time: this.endedAt && this.startedAt ? this.endedAt - this.startedAt : 0,
       chat: this.chat,
+      undo: this.undo && this.undo.seat === you && now < this.undo.until ? { kind: this.undo.kind, ms: this.undo.until - now } : null,
     };
   }
 }

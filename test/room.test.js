@@ -2,7 +2,7 @@ import test from "node:test";
 import { SEAT } from "../public/game/theme.js";
 import assert from "node:assert/strict";
 import { Room } from "../src/room.js";
-import { waiting, points } from "../public/game/engine.js";
+import { waiting, points, spots, prospects, geoOf, pips } from "../public/game/engine.js";
 import { think } from "../public/game/bots.js";
 import { check } from "./sim.js";
 
@@ -36,7 +36,7 @@ test("lobby: names and colors stay unique, host rules hold, eight seats at most"
   assert.equal(new Set(r.seats.map((s) => s.name)).size, 8);
   assert.equal(r.join(tok(50), "Late", 0), -1, "a ninth person watches");
   r.handle(tok(0), { t: "opts", opts: { points: 99, map: "moon", clap: false, timer: 90 } }, 0, 1);
-  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, rivalry: false, size: "auto", timer: 90, bots: "medium" });
+  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, rivalry: false, size: "auto", timer: 90, bots: "medium", speed: "normal" });
 });
 
 test("the host can change how well bots play, even during a game", () => {
@@ -226,4 +226,80 @@ test("a game saved before the end-of-game numbers and Rivalry Week existed plays
   }
   assert.equal(again.game.phase, "over");
   assert.ok(again.state(tok(0), clock.now).game.stats);
+});
+
+test("a build can be taken back for a few seconds, by whoever built it, until anyone else moves", () => {
+  const r = lobby(2), a = (i, x, now) => r.handle(tok(i), { t: "act", a: x }, now, 1), pub = () => { const { events, eventId, ...rest } = r.game; return structuredClone(rest); };
+  r.handle(tok(0), { t: "start" }, 0, 5);
+  const me = r.game.turn, you = 1 - me, before = pub(), at = spots.dorm(r.game, me)[3];
+  a(me, { type: "dorm", node: at }, 1000);
+  assert.equal(r.state(tok(me), 2000).undo.kind, "dorm");
+  assert.equal(r.state(tok(you), 2000).undo, null, "only the builder is offered it");
+  assert.throws(() => a(you, { type: "undo" }, 2000), /too late/);
+  a(me, { type: "undo" }, 2000);
+  assert.deepEqual(pub(), before, "the game is exactly as it was");
+  assert.equal(r.game.events.at(-1).t, "undo");
+  assert.throws(() => a(me, { type: "undo" }, 2100), /too late/, "once only");
+  a(me, { type: "dorm", node: at }, 3000);
+  assert.throws(() => a(me, { type: "undo" }, 12_000), /too late/, "not after the time is up");
+  a(me, { type: "walk", edge: spots.walk(r.game, me)[0] }, 12_100); // that hands the turn over
+  assert.throws(() => a(me, { type: "undo" }, 12_200), /too late/, "not once the turn has moved on");
+  assert.equal(r.save().undo, undefined);
+});
+
+test("taking back a paid build returns the cards, three times a turn at most", () => {
+  const r = lobby(1, 1), clock = { now: 0 };
+  r.handle(tok(0), { t: "start" }, 0, 11);
+  const act = (x) => r.handle(tok(0), { t: "act", a: x }, clock.now, 1);
+  while (!(r.game.phase === "main" && r.game.turn === 0)) { run(r, clock, () => waiting(r.game).includes(0)); if (r.game.phase === "main" && r.game.turn === 0) break; act(think(r.game, 0)); }
+  const p = r.game.players[0];
+  for (const [res, n] of [["coffee", 1], ["spirit", 1]]) p.hand[res] += n;
+  const hand = { ...p.hand }, edge = spots.walk(r.game, 0)[0];
+  for (let k = 0; k < 4; k++) {
+    act({ type: "walk", edge });
+    assert.equal(r.game.walks[edge], 0);
+    if (k === 3) { assert.equal(r.state(tok(0), clock.now).undo, null); break; }
+    act({ type: "undo" });
+    assert.equal(r.game.walks[edge], undefined);
+    assert.deepEqual(r.game.players[0].hand, hand);
+  }
+});
+
+test("bot speed changes how long bots pause, even during a game", () => {
+  const pause = (speed) => { const r = lobby(1, 3); r.handle(tok(0), { t: "opts", opts: { speed } }, 0, 1); r.handle(tok(0), { t: "start" }, 0, 2); let now = 0; while (waiting(r.game).includes(0)) r.handle(tok(0), { t: "act", a: think(r.game, 0) }, now, 1); return r.tick(now).at - now; };
+  assert.deepEqual(["normal", "fast", "instant"].map(pause), [650, 260, 65]);
+  const r = lobby(1, 1);
+  r.handle(tok(0), { t: "start" }, 0, 2);
+  r.handle(tok(0), { t: "opts", opts: { speed: "fast" } }, 0, 1);
+  r.handle(tok(0), { t: "opts", opts: { speed: "warp" } }, 0, 1);
+  assert.equal(r.opts.speed, "fast");
+});
+
+test("what a corner would earn matches the hexes around it", () => {
+  const r = lobby(1, 3);
+  r.handle(tok(0), { t: "start" }, 0, 4);
+  const g = r.game, geo = geoOf(g);
+  geo.nodes.forEach((n, i) => {
+    const p = prospects(g, i), hexes = n.hexes.map((h) => g.hexes[h]).filter((h) => h.num);
+    assert.equal(Object.values(p.res).flat().length, hexes.length);
+    const open = new Set(n.hexes.filter((h) => h !== g.robber && g.hexes[h].num).map((h) => g.hexes[h].num));
+    assert.equal(Math.round(p.share * 36), [...open].reduce((t, x) => t + pips(x), 0));
+    assert.equal(p.stop, n.port < 0 ? null : g.stops[n.port]);
+  });
+});
+
+test("taking back keeps a name changed meanwhile, and a move the timer made ends the chance", () => {
+  const r = lobby(2), a = (i, x, now) => r.handle(tok(i), { t: "act", a: x }, now, 1);
+  r.handle(tok(0), { t: "opts", opts: { timer: 45 } }, 0, 1);
+  r.handle(tok(0), { t: "start" }, 0, 5);
+  const me = r.game.turn, at = spots.dorm(r.game, me)[3];
+  r.tick(0);
+  a(me, { type: "dorm", node: at }, 1000);
+  r.handle(tok(1 - me), { t: "me", name: "Renamed" }, 1500, 1);
+  a(me, { type: "undo" }, 2000);
+  assert.equal(r.game.players[1 - me].name, "Renamed");
+  a(me, { type: "dorm", node: at }, 3000);
+  assert.ok(r.undo);
+  r.hurry(me);
+  assert.equal(r.undo, null);
 });
