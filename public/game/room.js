@@ -1,9 +1,9 @@
 // One room: its lobby, its game and who is connected. Knows nothing about sockets or storage, so it
-// runs the same in the Cloudflare worker and in tests. The host passes in the time and random seeds.
-import { create, upgrade, apply, takeBack, view, waiting, has, RES } from "../public/game/engine.js";
-import { next, think, SKILL } from "../public/game/bots.js";
-import { SIZES } from "../public/game/board.js";
-import { SEAT } from "../public/game/theme.js";
+// runs the same in the Cloudflare worker, in the page (js/local.js, for games against bots only) and in tests. The host passes in the time and random seeds.
+import { create, upgrade, apply, takeBack, view, waiting, has, RES } from "./engine.js";
+import { next, think, SKILL } from "./bots.js";
+import { SIZES } from "./board.js";
+import { SEAT } from "./theme.js";
 
 export const BOTS = ["Powell Cat", "Josie", "Hill Squirrel", "Night Owl", "Flyer Guy", "Delivery Bot", "Grad TA", "Frosh"];
 export const COLORS = SEAT.length;
@@ -212,6 +212,17 @@ export class Room {
   }
 
   /* ---------- the clock: bots, absent players and turn timers ---------- */
+
+  // Does everything that is due by now, instant bot replies included, and returns when to call again (0 for never).
+  settle(now) {
+    let r;
+    for (let i = 0; i < 40; i++) {
+      r = this.tick(now);
+      if (!r.at || r.at > now + 5) break;
+      now = Math.max(now, r.at);
+    }
+    return r;
+  }
 
   // Does whatever is due and returns when to call again (0 for never). changed says whether to broadcast.
   tick(now) {

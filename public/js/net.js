@@ -3,7 +3,7 @@
 
 const params = new URLSearchParams(location.search);
 // ?as=2 plays a second person from the same browser, handy for trying things out alone.
-const SLOT = "westwood.token" + (params.get("as") ? "." + params.get("as") : "");
+export const SLOT = "westwood.token" + (params.get("as") ? "." + params.get("as") : "");
 
 export function token() {
   let t = localStorage.getItem(SLOT);
@@ -67,6 +67,6 @@ export function connect(code, name, { onState, onError, onStatus, onGone }) {
   return {
     send,
     act: (type, more = {}) => send({ t: "act", a: { type, ...more } }),
-    close: () => { closed = true; clearInterval(beat); clearTimeout(timer); document.removeEventListener("visibilitychange", wake); removeEventListener("online", wake); ws.close(); },
+    close: () => { closed = true; clearInterval(beat); clearTimeout(timer); document.removeEventListener("visibilitychange", wake); removeEventListener("online", wake); ws.onmessage = ws.onclose = null; ws.close(); },
   };
 }

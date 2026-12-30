@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../public/game/engine.js";
-import { next } from "../public/game/bots.js";
+import { next, think, targets, strength } from "../public/game/bots.js";
 import { playOut, check } from "./sim.js";
 
 const seats = (n) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, color: i }));
@@ -446,4 +446,31 @@ test("other players see how many perk cards you hold, not which", () => {
   assert.equal(drew(other).card, undefined);
   assert.equal(drew(other).secret, undefined);
   assert.deepEqual(own.players[s].perks, [drew(own).card]);
+});
+
+test("hard bots rob whoever is ahead, wherever they sit, and lean toward cards they need", () => {
+  for (let ahead = 0; ahead < 4; ahead++) {
+    const g = started(4), seat = (ahead + 1) % 4;
+    g.players.forEach((p) => { p.hand = hand({ coffee: 2 }); });
+    for (const [n, b] of Object.entries(g.buildings)) if (b.s === ahead) g.buildings[n].l = 2;
+    g.players[(ahead + 2) % 4].hand = hand({ coffee: 6 }); // a full hand alone doesn't make a target
+    g.turn = seat; g.phase = "steal"; g.victims = [0, 1, 2, 3].filter((i) => i !== seat);
+    assert.equal(think(g, seat, "hard").from, ahead);
+    g.phase = "robber";
+    const { hex } = think(g, seat, "hard");
+    assert.ok(E.geoOf(g).hexes[hex].nodes.some((n) => g.buildings[n]?.s === ahead), "the Trojan goes to the leader's hexes");
+  }
+  const g = started(4), before = strength(g, 1);
+  g.players[1].cards.joe = 2;
+  assert.ok(strength(g, 1) > before, "bought cards count");
+  g.players[1].hand = hand({}); // nothing to take: no extra worth for the cards they make
+  const t = targets(g, 0)[1];
+  assert.ok(t.take <= t.harm * 1.021);
+});
+
+test("in games of equal bots, no seat is robbed much more than another", () => {
+  const by = [0, 0, 0, 0];
+  for (let k = 0; k < 60; k++) playOut({ n: 4, seed: 900 + k, opts: { map: "shuffle" }, onMove: (g) => { const e = g.events.at(-1); if (e.t === "steal" && e.id !== g.lastSteal) { by[e.from]++; g.lastSteal = e.id; } } });
+  const all = by.reduce((a, b) => a + b, 0);
+  for (const n of by) assert.ok(Math.abs(n / all - 0.25) < 0.06, `robbed ${by}`);
 });

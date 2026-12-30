@@ -1,7 +1,7 @@
 import test from "node:test";
 import { SEAT } from "../public/game/theme.js";
 import assert from "node:assert/strict";
-import { Room } from "../src/room.js";
+import { Room } from "../public/game/room.js";
 import { waiting, points, spots, prospects, geoOf, pips } from "../public/game/engine.js";
 import { think } from "../public/game/bots.js";
 import { check } from "./sim.js";

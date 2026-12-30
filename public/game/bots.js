@@ -150,16 +150,37 @@ function setupMove(g, seat) {
   return { type: "walk", edge: best.e };
 }
 
+// How far along someone looks, from what everyone can see: points, what their buildings earn, cards bought and held.
+export function strength(g, seat) {
+  const p = g.players[seat], inc = income(g, seat);
+  return openPoints(g, seat) + RES.reduce((t, r) => t + inc[r], 0) / 12 + bought(p) * 0.3 + handSize(p) * 0.05;
+}
+const bought = (p) => p.cardsN ?? Object.values(p.cards).reduce((a, b) => a + b, 0) + p.honors.length;
+
+// What it is worth to hit each other player: more the further ahead they are, whoever they are, and more again if they
+// probably hold a card we are missing. Beginners go for anyone. Seat order never decides.
+export function targets(g, seat) {
+  const others = g.players.map((_, i) => i).filter((i) => i !== seat), power = Object.fromEntries(others.map((i) => [i, strength(g, i)]));
+  const mean = others.reduce((t, i) => t + power[i], 0) / others.length, goal = S.naive ? null : plan(g, seat)[0], miss = goal ? lacking(g.players[seat].hand, goal.cost) : {};
+  return Object.fromEntries(others.map((i) => {
+    if (S.naive) return [i, { harm: 1, take: hunch(g, seat, 5000 + i) }];
+    const inc = income(g, i), all = RES.reduce((t, r) => t + inc[r], 0) || 1;
+    const harm = Math.min(5, 2 ** (power[i] - mean)) * (openPoints(g, i) >= g.opts.points - 2 ? 1.5 : 1) * blur(g, seat, 5000 + i);
+    const useful = handSize(g.players[i]) ? RES.reduce((t, r) => t + (miss[r] ? inc[r] / all : 0), 0) : 0;
+    return [i, { harm, take: harm * (1 + useful) * (1 + 0.02 * hunch(g, seat, 6000 + i)) }];
+  }));
+}
+
 function robberMove(g, seat) {
-  const geo = geoOf(g);
+  const geo = geoOf(g), worth = targets(g, seat);
   const best = g.hexes.map((h, i) => {
     if (!canRob(g, i, seat)) return { i, v: -1e9 };
-    let v = victimsAt(g, i, seat).length ? 2 : 0;
+    let v = 4 * Math.max(0, ...victimsAt(g, i, seat).map((s) => worth[s].take));
     for (const n of geo.hexes[i].nodes) {
       const b = g.buildings[n];
       if (!b || b.guard || b.paint) continue;
       const hurt = pips(h.num) * b.l;
-      v += b.s === seat ? -3 * hurt : hurt * (0.5 + (S.naive ? 0 : openPoints(g, b.s) / 5)); // beginners don't notice who is ahead
+      v += b.s === seat ? -3 * hurt : hurt * worth[b.s].harm;
     }
     if (v > 0) v *= blur(g, seat, 2000 + i);
     return { i, v };
@@ -167,8 +188,10 @@ function robberMove(g, seat) {
   return { type: "robber", hex: best.i };
 }
 
-const richest = (g, seats) => [...seats].sort((a, b) =>
-  openPoints(g, b) - openPoints(g, a) || handSize(g.players[b]) - handSize(g.players[a]))[0];
+function stealMove(g, seat) {
+  const worth = targets(g, seat);
+  return { type: "steal", from: [...g.victims].sort((a, b) => worth[b].take - worth[a].take)[0] };
+}
 
 function discardMove(g, seat) {
   const goal = plan(g, seat)[0], hand = { ...g.players[seat].hand }, cards = {};
@@ -263,7 +286,7 @@ function mainMove(g, seat) {
   const mine = g.offers.find((o) => o.from === seat);
   if (mine) {
     const yes = Object.keys(mine.to).map(Number).filter((s) => mine.to[s] === "yes");
-    if (yes.length) return { type: "deal", id: mine.id, with: yes.sort((a, b) => openPoints(g, a) - openPoints(g, b))[0] };
+    if (yes.length) return { type: "deal", id: mine.id, with: yes.sort((a, b) => strength(g, a) - strength(g, b))[0] };
     if (Object.values(mine.to).includes("wait")) return null; // someone is still thinking
     return { type: "cancel", id: mine.id };
   }
@@ -324,7 +347,7 @@ export function think(g, seat, skill = "hard") {
     case "roll": return cardMove(g, seat, []) || { type: "roll" };
     case "discard": return discardMove(g, seat);
     case "robber": return robberMove(g, seat);
-    case "steal": return { type: "steal", from: richest(g, g.victims) };
+    case "steal": return stealMove(g, seat);
     case "passing": return buildMove(plan(g, seat), g.players[seat]) || { type: "end" };
     default: return mainMove(g, seat);
   }

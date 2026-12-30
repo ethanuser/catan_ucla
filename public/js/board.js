@@ -94,10 +94,12 @@ export class Board {
 
   /* ---------- ground: drawn once per game ---------- */
 
-  async setup(g) {
+  setup(g) {
     const key = JSON.stringify([g.size, g.opts.map, g.hexes, g.stops]);
-    if (key === this.key) return;
-    this.key = key;
+    if (key !== this.key) { this.key = key; this.laying = this.lay(g, key); }
+    return this.laying; // whoever asks while the photos are still loading waits for them too
+  }
+  async lay(g, key) {
     this.g = g;
     this.geo = geometry(g.size);
     const [core, wide] = await loadPhotos();

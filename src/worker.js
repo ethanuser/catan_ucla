@@ -1,7 +1,7 @@
 // Cloudflare Worker: hands out room codes and passes sockets to the room's Durable Object.
 // The page itself is served from public/ by the assets binding (see worker.jsonc).
 import { DurableObject } from "cloudflare:workers";
-import { Room } from "./room.js";
+import { Room } from "../public/game/room.js";
 
 const WORDS = ["ROYCE", "POWELL", "JANSS", "PAULEY", "DRAKE", "BUNCHE", "BOELTER", "FOWLER", "HAINES", "COVEL", "RIEBER", "HEDRICK", "SPROUL", "DENEVE", "WILSON", "MOORE", "FRANZ", "MURPHY", "PERLOFF", "BRUIN"];
 const IDLE_MS = 7 * 24 * 3600 * 1000; // rooms nobody has touched for a week are deleted
@@ -84,6 +84,7 @@ export class RoomObject extends DurableObject {
   }
 
   async webSocketClose(ws) {
+    try { ws.close(1000); } catch { /* already gone */ } // finish the goodbye, or the page's side stays half open
     const at = ws.deserializeAttachment();
     if (!this.room || !at) return;
     ws.serializeAttachment(null);
@@ -105,12 +106,7 @@ export class RoomObject extends DurableObject {
 
   // Run anything due, save once, set the next alarm and tell everyone.
   async settle(send = true) {
-    let now = Date.now(), r;
-    for (let i = 0; i < 40; i++) { // instant bot replies are handled in one go
-      r = this.room.tick(now);
-      if (!r.at || r.at > now + 5) break;
-      now = Math.max(now, r.at);
-    }
+    const r = this.room.settle(Date.now());
     this.room.touched = Date.now();
     await this.ctx.storage.put("room", this.room.save());
     await this.ctx.storage.setAlarm(r.at || Date.now() + IDLE_MS + 1000);
@@ -118,11 +114,10 @@ export class RoomObject extends DurableObject {
   }
 
   broadcast() {
-    const now = Date.now();
-    for (const ws of this.ctx.getWebSockets()) {
-      const at = ws.deserializeAttachment();
-      if (!at) continue;
-      try { ws.send(JSON.stringify(this.room.state(at.token, now))); } catch { /* closing */ }
+    const now = Date.now(), all = this.ctx.getWebSockets().map((ws) => [ws, ws.deserializeAttachment()]).filter(([, at]) => at);
+    const watching = all.filter(([, at]) => this.room.seatOf(at.token) < 0).length; // people here without a seat
+    for (const [ws, at] of all) {
+      try { ws.send(JSON.stringify({ ...this.room.state(at.token, now), watching })); } catch { /* closing */ }
     }
   }
 }

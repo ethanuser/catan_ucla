@@ -44,7 +44,7 @@ npx wrangler pages secret put SESSION_SECRET
 
 `SITE_PASSWORD` is what friends type (capitals don't matter). `SESSION_SECRET` is any long random string. To change the password later, set it again and deploy; everyone then signs in again. `npm run dev` has no password.
 
-**Free limits** (checked December 2026): 100,000 requests and 13,000 GB-s of Durable Object time a day. Rooms sleep while nothing happens, so a night with friends uses a small part of that. Past a limit, the game stops until the next day (midnight UTC) and nothing is charged. See [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+**Free limits** (checked December 2026): 100,000 requests, 100,000 saved rows and 13,000 GB-s of Durable Object time a day, shared by everything in your Cloudflare account. A game uses roughly 700 to 1,000 rows, so rows run out first, after 100 games or more. Games against bots only use none. Rooms sleep while nothing happens, so a night with friends uses a small part of that. Past a limit, the game stops until the next day (midnight UTC) and nothing is charged. See [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 **Only for one night, with no account:** keep `npm run dev` running, and in a second terminal run `npx cloudflared tunnel --url http://localhost:8787`. It prints a temporary public link that works while your computer stays awake.
 
@@ -66,6 +66,7 @@ Small additions:
 
 - **8-Clap:** roll an 8 and you take a bonus Spirit. Can be turned off.
 - **Bot skill:** Easy, Medium (the default) or Hard, in the lobby or in Settings. The host can change it mid-game.
+- **Bots only, no server:** when everyone else at the table is a bot, the game runs in your browser. It survives a refresh and a dropped connection, stays on that device, and friends can't join it halfway.
 - **Bot speed:** Normal, Fast or Instant, in the same places. Bots still give people time to answer a trade.
 - **Passing period:** off unless the host turns it on. With 5 or more players, raise your hand to build at the end of someone else's turn. This keeps big games moving.
 - **Map size:** 19, 30, 44 or 61 hexes. The host can go larger than the player count needs.
@@ -109,7 +110,8 @@ The board grows with the table: 19 hexes for up to 4 players, 30 for 5 or 6, 44 
 | `public/game/theme.js` | Names, icons and colors of resources, cards and pieces |
 | `public/js/` | The page: board drawing, table, lobby, sounds |
 | `public/audio/` | The sound effects. Replace a file, keep its name, and the game uses it |
-| `src/room.js`, `src/worker.js` | Rooms, seats, reconnecting, and the Cloudflare part |
+| `public/game/room.js`, `src/worker.js` | Rooms, seats, reconnecting, and the Cloudflare part |
+| `public/js/local.js` | Runs a room in the page itself, for games against bots only |
 | `test/` | `npm test`, or `npm run sim` to have bots play many games |
 
 To change a joke or a place, edit `places.js`. Coordinates decide which piece of the aerial photo is used.

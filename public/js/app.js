@@ -4,7 +4,8 @@ import { PLACES, CAMPUS } from "../game/places.js";
 import { sizeFor, hexCount, SIZES } from "../game/board.js";
 import { RESOURCE, PIECE, PROGRAM, PERK, CARDS, HONOR, AWARD, SEAT, SHOUTS, ICONS } from "../game/theme.js";
 import { PHOTOS } from "../game/photos.js";
-import { connect, newRoom } from "./net.js";
+import { connect, newRoom, token } from "./net.js";
+import { playHere, kept, unfinished, soloCode, isSolo, drop } from "./local.js";
 import { Board, aerialCrop, preview, loadPhotos, pieceArt } from "./board.js";
 import { $, h, paint, ico, icon, dialog, plural } from "./ui.js";
 import { art, chip, picture, rich, useColor } from "./art.js";
@@ -129,9 +130,9 @@ function rail(where) {
   const el = h("nav.rail", { "aria-label": "Menu" }, gear,
     b("rulebook", "How to play (?)", showRules),
     document.fullscreenEnabled && fullButton(),
-    where === "table" && [b("center", "Center the board (C)", () => board.fit()), b("link", `Copy invite link\nRoom\t${S.code}`, (e) => copyInvite(e.currentTarget))],
+    where === "table" && [b("center", "Center the board (C)", () => board.fit()), net.local ? b("laptop", "Playing on this device", hereDialog) : b("link", `Copy invite link\nRoom\t${S.code}`, (e) => copyInvite(e.currentTarget))],
     h("button.icon-btn", { "data-theme-toggle": true, "data-key": "D" }),
-    where !== "home" && h("a.icon-btn", { href: "/", title: "Leave\nThe invite link brings you back to your seat", html: icon("door") }),
+    where !== "home" && h("a.icon-btn", { href: "/", title: net.local ? "Leave\nPick it up again from the home page" : "Leave\nThe invite link brings you back to your seat", html: icon("door"), onclick: (e) => { if (!net?.local) return; e.preventDefault(); history.replaceState(null, "", location.pathname + location.search); home(); } }),
     where === "table" && b("chat", "Log and chat", () => { if (ui.side.classList.toggle("open")) for (const f of ui.side.querySelectorAll(".feed")) f.scrollTop = f.scrollHeight; }, { class: "only-small" }));
   for (const x of el.children) x.dataset.tipSide = "right";
   return el;
@@ -139,6 +140,7 @@ function rail(where) {
 
 function mount(cls, ...kids) {
   sheet?.close();
+  document.querySelectorAll(".fly").forEach((el) => el.remove());
   app.replaceChildren(h("div.screen", { class: cls }, ...kids));
   Kit.hydrateIcons?.();
   Kit.init(document.body); // wires the kit's toggles, tooltips and segmented controls now that they are on the page
@@ -160,7 +162,8 @@ function home(note) {
   const make = async (btn, bots) => {
     if (!ready()) return;
     Kit.busy(btn, true);
-    try { quick = bots; made = true; enter(await newRoom()); } catch (e) { Kit.toast(e.message || "Couldn't reach the server", "bad"); Kit.busy(btn, false); }
+    if (bots) { quick = bots; made = true; return enter(soloCode(), true); } // no server needed
+    try { made = true; enter(await newRoom()); } catch (e) { Kit.toast(e.message || "Couldn't reach the server", "bad"); Kit.busy(btn, false); }
   };
   const join = () => {
     if (!ready()) return;
@@ -170,15 +173,17 @@ function home(note) {
   };
   room.addEventListener("keydown", (e) => e.key === "Enter" && join());
   name.addEventListener("keydown", (e) => e.key === "Enter" && code && join());
+  const last = unfinished();
   mount("home", rail("home"),
     h("main.home-main", {},
       h("div.home-title", {}, h("h1", {}, "Westwood"), h("p", {}, "Settle the campus. Trade swipes for coffee. Blame the Trojan.")),
       h("section.home-card.panel", {},
         name,
+        last && h("button.btn.primary", { "data-tip": "Your game against bots, kept on this device", onclick: () => { if (ready()) enter(last); } }, ico("play"), "Continue your game"),
         h("div.home-join", {}, room, h("button.btn" + (code ? ".primary" : ""), { onclick: join }, ico("door"), "Join")),
         h("div.home-or", {}, h("span", {}, "or start one")),
         h("div.home-new", {},
-          h("button.btn" + (code ? "" : ".primary"), { onclick: (e) => make(e.currentTarget, 0) }, ico("plus"), "New room"),
+          h("button.btn" + (code || last ? "" : ".primary"), { onclick: (e) => make(e.currentTarget, 0) }, ico("plus"), "New room"),
           h("button.btn", { onclick: (e) => make(e.currentTarget, 3) }, ico("bot"), "Play 3 bots")))),
     h("footer.home-foot", {}, h("button.link", { onclick: credits }, ico("camera"), "Photo credits"), h("span", {}, "A fan project for friends. Not affiliated with UCLA or Catan.")));
   (store.name ? (code ? room : name) : name).focus();
@@ -186,15 +191,47 @@ function home(note) {
   loadPhotos();
 }
 
-function enter(code) {
+// Rooms live on the server. A game against bots only lives here: a new one (fresh), one kept from before, or one that
+// begins from the room you were just in (begin).
+function enter(code, fresh, begin) {
+  if (isSolo(code) && !fresh && !kept(code)) { history.replaceState(null, "", location.pathname + location.search); return home("That game was only on the device it started on."); }
   history.replaceState(null, "", location.pathname + location.search + "#" + code);
   net?.close();
-  S = null; lob = null; lastEvent = 0;
-  net = connect(code, store.name || "Bruin", {
+  if (!begin) S = null;
+  lob = null; lastEvent = 0;
+  net = (fresh || begin || kept(code) ? playHere : connect)(code, store.name || "Bruin", {
     onState: receive,
     onError: (m) => { Kit.toast(m, "warn"); Kit.play("limit"); if (ui) { if (offered && !draft) openTrade(offered); offered = null; setSpots(); } }, // offer the spots again after a refused move
     onStatus: (on) => document.documentElement.toggleAttribute("data-offline", !on),
     onGone: () => { history.replaceState(null, "", location.pathname + location.search); home("That room doesn't exist or has expired."); },
+  }, begin);
+}
+
+const alone = () => !S.watching && S.seats.every((s, i) => s.bot || i === me());
+function start() {
+  if (net.local || !alone() || S.seats.length < 2) return net.send({ t: "start" });
+  // Only bots here, so the game runs in this page and the room waits in its lobby.
+  if (G()) net.send({ t: "lobby" });
+  const seats = S.seats.map((s, i) => ({ id: s.id, token: i === me() ? token() : null, name: s.name, color: s.color, bot: s.bot, away: false }));
+  enter(S.code, false, { seats, host: S.seats[me()].id, opts: S.opts, chat: S.chat, chatId: S.chat.at(-1)?.id || 0, nextId: Math.max(...seats.map((s) => s.id)) + 1 });
+  net.send({ t: "start" });
+}
+function toLobby() {
+  if (!net.local || isSolo(S.code)) return net.send({ t: "lobby" });
+  const { code } = S;
+  drop(code); enter(code);
+}
+let carry = null; // what to set up in a new room, when a game that never had one invites friends
+async function inviteFriends(btn) {
+  if (!isSolo(S.code)) return toLobby();
+  const old = S.code, setup = { bots: S.seats.filter((s) => s.bot).length, opts: S.opts };
+  Kit.busy(btn, true);
+  try { const code = await newRoom(); drop(old); carry = setup; enter(code); } catch (e) { Kit.toast(e.message || "Couldn't reach the server", "bad"); Kit.busy(btn, false); }
+}
+function hereDialog() {
+  open("here", {
+    title: "Playing on this device", body: h("p", {}, "It's just you and bots, so this game runs in your browser, not on the server. Friends can't join it."),
+    foot: h("div.row", {}, h("button.btn", { onclick: (e) => inviteFriends(e.currentTarget) }, ico("people"), "End it and invite friends"), h("button.btn.primary", { onclick: () => sheet?.close() }, "Keep playing")),
   });
 }
 
@@ -211,6 +248,12 @@ function receive(next) {
     colored = S.code;
     const c = store.opt("color", null);
     if (c !== null && SEAT[c] && c !== S.seats[me()].color && !S.seats.some((s) => !s.bot && s.color === c)) net.send({ t: "me", color: c });
+  }
+  if (carry && me() >= 0 && !G() && S.seats[me()].host) {
+    const { bots, opts } = carry; carry = null;
+    for (let i = 0; i < bots; i++) net.send({ t: "bot" });
+    net.send({ t: "opts", opts });
+    net.send({ t: "opts", opts: { points: opts.points } }); // turning on Rivalry Week moves the points, so set them last
   }
   if (quick && me() >= 0 && !G() && S.seats[me()].host) {
     const n = quick; quick = 0;
@@ -335,8 +378,8 @@ function lobbyRoom() {
   const step = (by, title, off) => h("button.icon-btn.sm", { title, "data-k": title, disabled: !host || off, onclick: () => set({ points: o.points + by }), html: icon(by > 0 ? "plus" : "minus") });
   const row = (i, label, tip, ctl) => h("div.opt", {}, h("span.opt-label", { "data-tip": tip }, ico(i), label), ctl);
   redraw(lob.room,
-    h("h2", {}, "Room ", h("strong", {}, S.code)),
-    h("div.invite", {}, h("input.input", { readonly: true, "data-k": "link", value: inviteLink(), "aria-label": "Invite link", onfocus: (e) => e.target.select() }),
+    h("h2", {}, net.local ? "Against bots" : ["Room ", h("strong", {}, S.code)]),
+    net.local ? h("div.invite", {}, h("button.btn", { "data-k": "invite", "data-tip": "Opens a room with these settings and a link to share", onclick: (e) => inviteFriends(e.currentTarget) }, ico("people"), "Invite friends")) : h("div.invite", {}, h("input.input", { readonly: true, "data-k": "link", value: inviteLink(), "aria-label": "Invite link", onfocus: (e) => e.target.select() }),
       h("button.btn.primary", { "data-k": "copy", onclick: (e) => copyInvite(e.currentTarget) }, ico("copy"), "Copy")),
     h("div.lobby-opts", {},
       h("h3", {}, "Map", h("small.muted", {}, `${hexCount(size)} hexes`)),
@@ -355,7 +398,7 @@ function lobbyRoom() {
       row("trophy", "Points to graduate", "First to this many on their own turn wins", h("div.stepper", {}, step(-1, "Fewer", o.points <= 6), h("b", {}, o.points), step(1, "More", o.points >= 18))),
       row("clock", "Turn timer", "When it runs out, the turn ends by itself", seg("Timer", [{ value: "0", label: "Off" }, { value: "45", label: "45s" }, { value: "90", label: "90s" }, { value: "150", label: "150s" }], o.timer, (v) => set({ timer: Number(v) })))),
     h("footer.lobby-start", {}, host
-      ? h("button.btn.primary.big", { "data-k": "start", class: n > 1 ? "pulse" : "", disabled: n < 2, onclick: () => net.send({ t: "start" }) }, ico("play"), n < 2 ? "Add a bot or a friend" : "Start game")
+      ? h("button.btn.primary.big", { "data-k": "start", class: n > 1 ? "pulse" : "", disabled: n < 2, onclick: start }, ico("play"), n < 2 ? "Add a bot or a friend" : "Start game")
       : h("p.muted.wait", {}, `Waiting for ${S.seats.find((s) => s.host)?.name || "the host"} to start`)));
 }
 
@@ -421,7 +464,7 @@ async function update() {
   drawPlayers(); drawBank(); drawRivalry(); drawStatus(); drawDice(); drawOffers(); drawHand(); drawActions(); drawTrade(); drawTip();
   layout();
   await b.setup(g);
-  if (b !== board) return;
+  if (b !== board || g !== G()) return; // a newer state is already on its way
   b.update(g);
   drawCorners();
   setSpots();
@@ -563,6 +606,7 @@ function drawStatus() {
   paint(ui.status, avatar(at),
     h("span.hint", {}, board?.picked != null ? (board.picked.kind === "dorm" ? earns(board.picked.id) : "Tap the button to confirm") : hintArt(hint())), ...(pick || []),
     ...(g.freeWalks && myTurn() ? [h("button.icon-btn.sm", { title: "Skip free walks", onclick: () => act("end"), html: icon("x") })] : []),
+    ...(g.phase === "over" ? [h("button.btn.primary.sm.results-btn", { "data-k": "results", "data-tip": "Final standings and stats (E)", onclick: () => over() }, ico("trophy"), "Results")] : []),
     ...(S.undo ? [h("button.icon-btn.sm.undo", { "data-k": `undo${g.eventId}`, title: `Take back the ${PIECE[S.undo.kind].name.toLowerCase()} (Z)`, style: { "--ms": `${undoFor.ms}ms` }, onclick: takeBack, html: icon("reset") })] : []),
     ...(me() < 0 ? [h("span.chip", {}, ico("eye"), "Watching")] : []));
   ui.timer.hidden = S.clock == null;
@@ -697,7 +741,7 @@ function drawActions() {
   const idle = !draft && !g.freeWalks && !g.offers.some((o) => o.from === me() && Object.values(o.to).some((a) => a !== "no")) && !(g.deckN && canAfford(g, me(), "card")) // nothing left to pay for, so the hourglass asks
     && !Object.keys(left).some((k) => left[k] && canAfford(g, me(), k) && spots[k](g, me()).length)
     && !(g.rivalry && (TOOLS.some((k) => usable(g, k)) || PROGRAMS.some((k) => growable(g, g.players[me()], k)) || g.players[me()].perks.some((c) => !perkBlocked(g, me(), c))));
-  const main = g.phase === "over" ? last("trophy", "Results", null, "can") : g.phase === "passing" && g.passing.seat === me() ? last("check", "Done (E)", "end", "can pulse")
+  const main = g.phase === "over" ? last("trophy", "Results (E)", null, "can") : g.phase === "passing" && g.passing.seat === me() ? last("check", "Done (E)", "end", "can pulse")
     : mine && g.phase === "roll" ? last("dice", "Roll (R)", "roll", "can pulse")
     : g.opts.passing && g.players.length >= 5 && !mine && !["setup", "over", "passing"].includes(g.phase) ? last("hand", raised ? "You'll build when this turn ends\nTap to take it back" : "Ask to build when this turn ends", "raise", "can", { send: { on: !raised }, on: String(raised) })
     : last("hourglass", "End turn (E)", "end", mine && g.phase === "main" ? `can ${idle || (nudge && !draft && !g.freeWalks && !mode) ? "pulse" : ""}` : "", { off: !(mine && g.phase === "main") });
@@ -921,8 +965,8 @@ function over(at = "overview") {
       h("div.art.grad", {}, photo("royce") && h("img", { src: photo("royce"), alt: "Royce Hall" }), h("div.gradname", {}, avatar(g.winner), h("strong", {}, S.seats[g.winner].name), place > 0 && h("span.fact", { "data-tip": "Where you finished" }, avatar(me()), `${place + 1}${["", "st", "nd", "rd"][place + 1] || "th"}`), h("span.facts", {}, summary(ctx)))),
       tabs, body),
     foot: h("div.row", {}, h("button.btn", { onclick: () => sheet?.close() }, ico("eye"), "See the board"),
-      host && h("button.btn", { onclick: () => net.send({ t: "lobby" }) }, ico("settings"), "Lobby"),
-      host ? h("button.btn.primary", { onclick: () => net.send({ t: "start" }) }, ico("reset"), "Play again") : h("span.muted", {}, "The host can start another")),
+      host && h("button.btn", { onclick: toLobby }, ico("settings"), "Lobby"),
+      host ? h("button.btn.primary", { onclick: start }, ico("reset"), "Play again") : h("span.muted", {}, "The host can start another")),
   });
   Kit.init(sheet.box);
 }
@@ -1122,6 +1166,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "enter" && ready() && !e.target.closest(".trade-side")) { e.preventDefault(); sendOffer(); }
   else if (k === "enter" && board.picked !== null) { e.preventDefault(); board.commit(); }
   else if (k === "r" && myTurn() && g.phase === "roll") act("roll");
+  else if (k === "e" && G().phase === "over") over();
   else if (k === "e" && (canBuild())) act("end");
   else if (k === "z") takeBack();
   else if (k === "t") press(".swap");
