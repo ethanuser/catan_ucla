@@ -75,22 +75,28 @@ Small additions:
 
 ### Rivalry Week, an optional expansion
 
-Westwood's own take on a cities-and-defenders expansion, usually played to 13 points.
+The rules of Cities & Knights with campus names, usually played to 13 points.
 
-- **Game day:** every 12 turns, or 3 rounds in bigger games, rivals come for the Bruin Bear. Everyone's guards count together against them.
-- **Guards:** post them at your buildings. They also keep the Trojan out. Promote one to a senior guard and it counts for one more.
-- **What's at stake:** hold the rivals off and whoever posted the most guards earns a point. Fall short and whoever posted the fewest has a building painted, which pays nothing until it is scrubbed.
-- **Buzz:** each time a landmark pays, you also earn 1 Buzz. Spend it on three programs (Academics, Athletics, Arts), each with three levels.
-- **Perk cards:** you draw one when a program grows, and everyone with a program draws on doubles. Each program has its own three.
+- **Goods:** landmarks earn Grants, Pennants or Tickets instead of a second card on three kinds of hex.
+- **Programs:** Academics, Athletics and Arts have five levels each, paid for with those goods. Level 3 gives a lasting bonus, level 4 a flagship worth 2 more points.
+- **Guards:** three ranks that stand on corners, block the way, push each other aside and chase the Trojan off. They need to be put on duty with a Books card.
+- **Game day:** a third die brings the rivals closer. When they arrive there is one for every landmark, against everyone's guards on duty. Enough guards and whoever helped most gets a pin worth a point. Too few and whoever helped least loses a landmark.
+- **Perk cards:** the same die deals them from three decks, 54 cards in all, to players whose level is high enough.
 
 | Cities & Knights | Here |
 | --- | --- |
+| Paper, coin, cloth | Pennants, Grants, Tickets |
+| Science, politics, trade | Athletics, Academics, Arts |
+| Metropolis | Flagship |
 | Barbarians, barbarian attack | Rivals, game day |
-| Knight, strong knight | Guard, senior guard |
-| Defender of Catan, pillaged city | Bear Defender pin, painted building |
-| Commodities, city improvements | Buzz, programs |
-| Science, politics, trade | Academics, Athletics, Arts |
-| Progress cards | Perk cards |
+| Basic, strong, mighty knight | Guard, senior guard, captain |
+| Defender of Catan | Bear Defender pin |
+| City wall | Lockers |
+| Progress cards | Perk cards, matched one by one on the in-game Names page |
+
+The rules follow the Cities & Knights rulebook. Turning Rivalry Week on switches the 8-Clap off, since that is a house rule. The host can turn it and the other house rules back on.
+
+With 5 or more players it uses the official paired turns from the 5-6 player extension: after each turn, the third player down the list also builds, without rolling or trading with players. The host can switch that off. Tables of 7 and 8 are beyond any official rules and play the same way.
 
 ### Building
 

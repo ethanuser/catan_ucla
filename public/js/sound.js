@@ -3,8 +3,8 @@
 const { Kit } = window;
 const NAMES = ["coffee", "spirit", "swipes", "books", "research", "card", "walk", "dorm", "landmark", "trade", "bank", "offer", "yes", "no",
   "turn", "start", "bruin", "trojan", "raid", "steal", "discard", "bus", "fair", "pass", "buy", "award", "passing", "win", "tick", "chat", "den", "longest", "end", "join", "undo",
-  "guard", "senior", "scrub", "march", "rivals", "safe", "painted", "pin", "buzz", "academics", "athletics", "arts", "perk", // Rivalry Week
-  "hours", "curve", "credit", "walkon", "tailgate", "crowd", "rush", "mural", "mic"]; // one for each perk card
+  "guard", "senior", "duty", "send", "bumped", "locker", "march", "rivals", "safe", "painted", "pin", "academics", "athletics", "arts", "flag", "perk", "grants", "pennants", "tickets", // Rivalry Week
+  "credit", "hours", "donor", "labs", "rooms", "key", "walkon", "transfer", "detour", "drill", "quiz", "scout", "crowd", "tailgate", "meet", "mic", "truck", "rush", "flyers", "soldout"]; // its perk cards
 const clips = {}, last = {}, recent = [];
 let ctx, out, noise, asked;
 

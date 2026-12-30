@@ -2,24 +2,23 @@
 // message fit to show the player. No DOM, no network, so the server, bots, tests and page share it.
 import { geometry, sizeFor } from "./board.js";
 import { PLACES, CAMPUS } from "./places.js";
+import { WEEK, GOOD_OF, PERK_LIMIT, newSeat, newWeek, modernize, rollWeek, flow, bonus, level, lockersOf, guardSpots, canAct, seen } from "./rivalry.js";
 
 export const RES = ["coffee", "spirit", "swipes", "books", "research"];
+export const GOODS = ["grants", "pennants", "tickets"]; // only landmarks earn these, and only in Rivalry Week
+export const ALL = [...RES, ...GOODS];
+export const cardsIn = (g) => (g.rivalry ? ALL : RES); // the kinds of card this game is played with
 export const COST = {
   walk: { coffee: 1, spirit: 1 },
   dorm: { coffee: 1, spirit: 1, swipes: 1, books: 1 },
   landmark: { research: 3, books: 2 },
   card: { research: 1, swipes: 1, books: 1 },
-  guard: { coffee: 1, swipes: 1 }, // these two only in Rivalry Week
-  senior: { spirit: 1, research: 1 },
-  scrub: { spirit: 1, swipes: 1 },
+  guard: { swipes: 1, research: 1 }, // these only in Rivalry Week
+  promote: { swipes: 1, research: 1 },
+  duty: { books: 1 },
+  locker: { coffee: 2 },
+  donor: { research: 2, books: 1 }, // a landmark, with the Big Donor card
 };
-// Rivalry Week: three programs, each with three levels bought with Buzz.
-export const PROGRAMS = ["academics", "athletics", "arts"];
-export const PROGRAM_COST = [2, 3, 4];
-// Perk cards: each program has its own three. You draw one when a program grows, and everyone draws when doubles are rolled.
-export const PERKS = { academics: ["hours", "curve", "credit"], athletics: ["walkon", "tailgate", "crowd"], arts: ["rush", "mural", "mic"] };
-export const PERK_LIMIT = 4;
-export const weekOf = (players) => Math.max(12, 3 * players); // turns between game days
 export const LIMIT = { walk: 15, dorm: 5, landmark: 4 };
 export const HONORS = ["natty", "nobel", "spring", "pyramid", "bear"]; // the five one-point cards
 
@@ -48,16 +47,17 @@ const DECK = {
   XL: { joe: 26, bus: 4, fair: 4, pass: 4 },
 };
 export const BANK = { S: 19, M: 24, L: 30, XL: 36 };
+export const GOODS_BANK = { S: 12, M: 18, L: 24, XL: 30 };
 
-export const DEFAULTS = { map: "campus", points: 10, clap: true, friendly: false, passing: false, rivalry: false, size: "auto" };
+export const DEFAULTS = { map: "campus", points: 10, clap: true, friendly: false, passing: false, paired: true, rivalry: false, size: "auto" };
 
 /* ---------- small helpers ---------- */
 
-const fail = (msg) => { throw new Error(msg); };
-export const total = (hand) => RES.reduce((n, r) => n + (hand[r] || 0), 0);
-export const has = (hand, cost) => RES.every((r) => (hand[r] || 0) >= (cost[r] || 0));
+export const fail = (msg) => { throw new Error(msg); };
+export const total = (hand) => ALL.reduce((n, r) => n + (hand[r] || 0), 0);
+export const has = (hand, cost) => ALL.every((r) => (hand[r] || 0) >= (cost[r] || 0));
 export const pips = (num) => (num ? 6 - Math.abs(7 - num) : 0);
-const empty = () => Object.fromEntries(RES.map((r) => [r, 0]));
+const empty = () => Object.fromEntries(ALL.map((r) => [r, 0]));
 
 function rand(g) { // mulberry32, state kept in the game so a seed replays exactly
   g.rng = (g.rng + 0x6d2b79f5) >>> 0;
@@ -66,20 +66,20 @@ function rand(g) { // mulberry32, state kept in the game so a seed replays exact
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
-const pick = (g, n) => Math.floor(rand(g) * n);
-function shuffle(g, a) {
+export const pick = (g, n) => Math.floor(rand(g) * n);
+export function shuffle(g, a) {
   for (let i = a.length - 1; i > 0; i--) {
     const j = pick(g, i + 1);
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
 }
-const spread = (counts) => Object.entries(counts).flatMap(([k, n]) => Array(n).fill(k));
+export const spread = (counts) => Object.entries(counts).flatMap(([k, n]) => Array(n).fill(k));
 
 // Cards only ever come from input as {res: count}; keep whole, positive, known entries.
-function clean(cards) {
+export function clean(cards) {
   const out = empty();
-  for (const r of RES) {
+  for (const r of ALL) {
     const n = Number(cards?.[r] || 0);
     if (!Number.isInteger(n) || n < 0 || n > 99) fail("That is not a valid number of cards.");
     out[r] = n;
@@ -87,7 +87,7 @@ function clean(cards) {
   return out;
 }
 
-function log(g, t, data = {}) {
+export function log(g, t, data = {}) {
   g.events.push({ id: ++g.eventId, t, ...data });
   if (g.events.length > 80) g.events.splice(0, g.events.length - 80);
 }
@@ -95,27 +95,34 @@ function log(g, t, data = {}) {
 // What the final screen reports. "in" and "out" count resource cards by where they came from and went.
 const newStats = () => ({
   in: { roll: 0, clap: 0, start: 0, steal: 0, trade: 0, bank: 0, card: 0 }, out: { build: 0, steal: 0, trade: 0, bank: 0, card: 0, discard: 0 },
-  res: empty(), due: 0, blocked: 0, offers: 0, trades: 0, sevens: 0, bought: {}, played: {}, guards: 0, buzz: 0, perks: 0,
+  res: empty(), due: 0, blocked: 0, offers: 0, trades: 0, sevens: 0, bought: {}, played: {}, guards: 0, perks: 0,
 });
-function gain(g, seat, why, cards) {
+export function gain(g, seat, why, cards) {
   g.stats[seat].in[why] += total(cards);
-  for (const r of RES) g.stats[seat].res[r] += cards[r] || 0;
+  for (const r of ALL) if (cards[r]) bump(g.stats[seat].res, r, cards[r]);
 }
-const lose = (g, seat, why, cards) => { g.stats[seat].out[why] += total(cards); };
+export const lose = (g, seat, why, cards) => { g.stats[seat].out[why] += total(cards); };
 const bump = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
 
-function move(g, from, to, cards) {
-  for (const r of RES) {
+export function move(g, from, to, cards) {
+  for (const r of ALL) {
     const n = cards[r] || 0;
+    if (!n) continue;
     from[r] -= n;
-    to[r] += n;
+    to[r] = (to[r] || 0) + n;
   }
 }
 
 /* ---------- setting up ---------- */
 
 // A game saved by an earlier version, with the fields added since. Its end-of-game numbers count from here on.
-export const upgrade = (g) => g && { turns: 0, stats: g.players.map(newStats), race: [], rivalry: null, ...g, opts: { ...DEFAULTS, ...g.opts } };
+export function upgrade(g) {
+  if (!g) return g;
+  g = { turns: 0, stats: g.players.map(newStats), race: [], rivalry: null, ...g, opts: { ...DEFAULTS, ...g.opts } };
+  if (!g.rivalry || g.decks) return g;
+  for (const r of GOODS) { g.bank[r] = GOODS_BANK[g.size]; for (const p of g.players) p.hand[r] = 0; }
+  return modernize(g);
+}
 
 export function create({ players, opts = {}, seed }) {
   const n = players.length;
@@ -123,20 +130,20 @@ export function create({ players, opts = {}, seed }) {
   const size = sizeFor(n, opts.size);
   const geo = geometry(size);
   const g = {
-    size, opts: { ...DEFAULTS, ...opts }, rng: seed >>> 0, eventId: 0, events: [],
+    size, opts: { ...DEFAULTS, clap: !opts.rivalry, ...opts }, rng: seed >>> 0, eventId: 0, events: [],
     hexes: [], stops: [], robber: 0, buildings: {}, walks: {},
-    bank: Object.fromEntries(RES.map((r) => [r, BANK[size]])),
+    bank: Object.fromEntries(ALL.map((r) => [r, RES.includes(r) ? BANK[size] : opts.rivalry ? GOODS_BANK[size] : 0])),
     deck: [], phase: "setup", turn: 0, round: 1, dice: null, rolls: Array(13).fill(0),
     players: players.map((p) => ({
       name: p.name, color: p.color, hand: empty(),
       cards: { joe: 0, bus: 0, fair: 0, pass: 0 }, fresh: { joe: 0, bus: 0, fair: 0, pass: 0 },
       honors: [], joes: 0, walk: 0, raised: false,
-      ...(opts.rivalry && { buzz: 0, pins: 0, perks: [], programs: { academics: 0, athletics: 0, arts: 0 } }),
+      ...(opts.rivalry && newSeat()),
     })),
     turns: 0, stats: players.map(newStats), race: [], // for the end of the game
-    rivalry: opts.rivalry ? { left: weekOf(n), raids: 0 } : null,
+    rivalry: null,
     den: -1, longest: -1, played: false, freeWalks: 0, back: "main",
-    discard: {}, victims: [], offers: [], offerId: 0, offered: 0, passing: null, winner: -1,
+    discard: {}, victims: [], offers: [], offerId: 0, offered: 0, passing: null, pair: null, winner: -1,
   };
 
   // Hexes: either the real campus, or a random draw of places in random spots.
@@ -153,7 +160,8 @@ export function create({ players, opts = {}, seed }) {
   g.robber = g.hexes.findIndex((h) => h.res === "construction");
 
   g.stops = shuffle(g, [...STOPS[size]]);
-  g.deck = shuffle(g, [...spread(DECK[size]), ...HONORS]);
+  if (opts.rivalry) Object.assign(g, newWeek(g)); // its perk cards take the place of the BruinCards
+  else g.deck = shuffle(g, [...spread(DECK[size]), ...HONORS]);
 
   g.first = pick(g, n);
   g.turn = g.first;
@@ -197,25 +205,15 @@ export function count(g, seat) {
 
 export function openPoints(g, seat) {
   const c = count(g, seat);
-  return c.dorm + 2 * c.landmark + (g.den === seat ? 2 : 0) + (g.longest === seat ? 2 : 0) + bonus(g.players[seat]);
+  return c.dorm + 2 * c.landmark + (g.den === seat ? 2 : 0) + (g.longest === seat ? 2 : 0) + bonus(g, seat);
 }
-const bonus = (p) => (p.programs ? p.pins + 2 * PROGRAMS.filter((k) => p.programs[k] === 3).length : 0);
-// Programs change a few numbers for whoever has them.
-export const level = (g, seat, k) => g.players[seat].programs?.[k] || 0;
-export const handLimit = (g, seat) => (level(g, seat, "academics") ? 10 : 7);
-export function costOf(g, seat, what) {
-  const free = (what === "card" && level(g, seat, "academics") > 1) || (what === "guard" && level(g, seat, "athletics"));
-  return free ? { ...COST[what], swipes: 0 } : COST[what];
-}
-export const guardsOf = (g, seat) => Object.values(g.buildings).reduce((n, b) => n + (b.s === seat && b.guard ? 1 + (b.senior ? 1 : 0) + (level(g, seat, "athletics") > 1 ? 1 : 0) : 0), 0);
-export const allGuards = (g) => g.players.reduce((n, _, i) => n + guardsOf(g, i), 0);
-export const rivals = (g) => Math.ceil(g.players.length * Math.min(2, (g.rivalry.raids + 2) / 4)); // half as many as players at first, and more every time
+export const handLimit = (g, seat) => 7 + 2 * (g.rivalry ? lockersOf(g, seat) : 0);
 
 export const points = (g, seat) => openPoints(g, seat) + (g.players[seat].honors?.length || 0);
 
 export function canDorm(g, node, seat) { // seat undefined: setup, no walk needed
   const n = geoOf(g).nodes[node];
-  if (!n || g.buildings[node] || n.near.some((m) => g.buildings[m])) return false;
+  if (!n || g.buildings[node] || g.guards?.[node] || n.near.some((m) => g.buildings[m])) return false;
   return seat === undefined || n.edges.some((e) => g.walks[e] === seat);
 }
 
@@ -226,6 +224,7 @@ export function canWalk(g, edge, seat) {
   return [e.a, e.b].some((n) => {
     const b = g.buildings[n];
     if (b) return b.s === seat;
+    if (g.guards?.[n] && g.guards[n].s !== seat) return false; // nobody builds past someone else's guard
     return geo.nodes[n].edges.some((f) => f !== edge && g.walks[f] === seat);
   });
 }
@@ -234,14 +233,16 @@ export const spots = {
   dorm: (g, seat) => geoOf(g).nodes.map((_, i) => i).filter((i) => canDorm(g, i, g.phase === "setup" ? undefined : seat)),
   walk: (g, seat) => geoOf(g).edges.map((_, i) => i).filter((i) => canWalk(g, i, seat)),
   landmark: (g, seat) => Object.keys(g.buildings).map(Number).filter((i) => g.buildings[i].s === seat && g.buildings[i].l === 1),
-  guard: (g, seat) => Object.keys(g.buildings).map(Number).filter((i) => g.rivalry && g.buildings[i].s === seat && !g.buildings[i].guard),
-  senior: (g, seat) => Object.keys(g.buildings).map(Number).filter((i) => g.buildings[i].s === seat && g.buildings[i].guard && !g.buildings[i].senior),
-  scrub: (g, seat) => Object.keys(g.buildings).map(Number).filter((i) => g.buildings[i].s === seat && g.buildings[i].paint),
+  ...Object.fromEntries(["guard", "promote", "duty", "send", "chase", "locker"].map((k) => [k, (g, seat) => guardSpots[k](g, seat)])),
 };
 
 export function rate(g, seat, res) {
-  if (g.rush && seat === g.turn) return 2;
-  let best = 4 - Math.min(2, level(g, seat, "arts"));
+  if (g.rivalry) {
+    if (seat === g.turn && g.fleet?.includes(res)) return 2;
+    if (g.truck?.s === seat && g.hexes[g.truck.hex].res === res) return 2;
+    if (GOODS.includes(res) && level(g, seat, "arts") >= 3) return 2;
+  }
+  let best = 4;
   const geo = geoOf(g);
   for (const [n, b] of Object.entries(g.buildings)) {
     if (b.s !== seat || geo.nodes[n].port < 0) continue;
@@ -259,8 +260,8 @@ export function longestWalk(g, seat) {
   let best = 0;
   const go = (node, len) => {
     if (len > best) best = len;
-    const b = g.buildings[node];
-    if (len && b && b.s !== seat) return; // someone else's building cuts the walk
+    const b = g.buildings[node] || g.guards?.[node];
+    if (len && b && b.s !== seat) return; // someone else's building or guard cuts the walk
     for (const e of geo.nodes[node].edges) {
       if (g.walks[e] !== seat || used.has(e)) continue;
       used.add(e);
@@ -272,13 +273,14 @@ export function longestWalk(g, seat) {
   return best;
 }
 
-// Friendly Trojan: hexes that would hurt someone still on their two starting points are off limits.
+// Friendly Trojan: hexes that would hurt someone still on their starting points are off limits.
 export function canRob(g, hex, seat) {
   if (hex === g.robber || !g.hexes[hex]) return false;
+  if (g.chased && !g.hexes[hex].num) return false; // a guard chases him to a hex with a number
   if (!g.opts.friendly) return true;
   const safe = (h) => h !== g.robber && geoOf(g).hexes[h].nodes.every((n) => {
     const b = g.buildings[n];
-    return !b || b.s === seat || openPoints(g, b.s) > 2;
+    return !b || b.s === seat || openPoints(g, b.s) > (g.rivalry ? 3 : 2);
   });
   return safe(hex) || !g.hexes.some((_, h) => safe(h));
 }
@@ -287,7 +289,7 @@ export function victimsAt(g, hex, seat) {
   const out = new Set();
   for (const n of geoOf(g).hexes[hex].nodes) {
     const b = g.buildings[n];
-    if (b && b.s !== seat && !b.guard && handSize(g.players[b.s]) > 0) out.add(b.s); // a guard keeps the Trojan out
+    if (b && b.s !== seat && handSize(g.players[b.s]) > 0) out.add(b.s);
   }
   return [...out];
 }
@@ -298,17 +300,23 @@ export function waiting(g) {
   if (g.phase === "over") return [];
   if (g.phase === "discard") return Object.keys(g.discard).map(Number);
   if (g.phase === "passing") return [g.passing.seat];
+  if (g.phase === "ask") return [...new Set(g.asks.map((a) => a.seat))];
   return [g.turn];
 }
 
 export function canAfford(g, seat, what) {
-  return has(g.players[seat].hand, costOf(g, seat, what));
+  return has(g.players[seat].hand, COST[what]);
 }
+
+// Rivalry Week with 5 or more, as in the official 5-6 player rules: after each turn the third player down the list has a paired
+// turn, with everything but rolling and trading with players. g.turn is theirs meanwhile, and g.pair says whose turn it follows.
+export const paired = (g) => !!g.rivalry && g.opts.paired && g.players.length >= 5;
+export const inPair = (g) => (g.pair ?? -1) >= 0;
 
 // Could this seat build anything at all right now? Used to skip empty passing periods.
 export function canBuildSomething(g, seat) {
   const c = count(g, seat);
-  return (canAfford(g, seat, "card") && g.deck.length > 0)
+  return (canAfford(g, seat, "card") && g.deck.length > 0) || (!!g.rivalry && canAct(g, seat))
     || (canAfford(g, seat, "landmark") && c.landmark < LIMIT.landmark && c.dorm > 0)
     || (canAfford(g, seat, "dorm") && c.dorm < LIMIT.dorm && spots.dorm(g, seat).length > 0)
     || (canAfford(g, seat, "walk") && c.walk < LIMIT.walk && spots.walk(g, seat).length > 0);
@@ -316,17 +324,17 @@ export function canBuildSomething(g, seat) {
 
 /* ---------- actions ---------- */
 
-const mustTurn = (g, seat) => { if (g.turn !== seat) fail("It is not your turn."); };
-const mustPhase = (g, ...ok) => { if (!ok.includes(g.phase)) fail("You can't do that right now."); };
+export const mustTurn = (g, seat) => { if (g.turn !== seat) fail("It is not your turn."); };
+export const mustPhase = (g, ...ok) => { if (!ok.includes(g.phase)) fail("You can't do that right now."); };
 
 // Building happens on your turn, or in a passing period that is yours.
-function mustBuild(g, seat) {
+export function mustBuild(g, seat) {
   if (g.phase === "passing") { if (g.passing.seat !== seat) fail("It is someone else's passing period."); return; }
   mustPhase(g, "main");
   mustTurn(g, seat);
 }
 
-function pay(g, seat, cost) {
+export function pay(g, seat, cost) {
   const p = g.players[seat];
   if (!has(p.hand, cost)) fail("You don't have the cards for that.");
   move(g, p.hand, g.bank, cost);
@@ -360,10 +368,11 @@ const ACTIONS = {
       mustTurn(g, seat);
       if (g.setup.step !== "dorm") fail("Now place a walk.");
       if (!canDorm(g, node)) fail("Too close to another building. Leave a gap of two.");
-      g.buildings[node] = { s: seat, l: 1 };
+      const big = g.rivalry && g.setup.i >= g.players.length; // in Rivalry Week everyone's second building is a landmark
+      g.buildings[node] = { s: seat, l: big ? 2 : 1 };
       g.setup.node = node;
       g.setup.step = "walk";
-      log(g, "dorm", { seat, node });
+      log(g, big ? "landmark" : "dorm", { seat, node });
       if (g.setup.i >= g.players.length) { // the second dorm pays out its places
         const list = [];
         for (const h of geoOf(g).nodes[node].hexes) {
@@ -398,8 +407,8 @@ const ACTIONS = {
 
   buy(g, seat) {
     mustBuild(g, seat);
-    if (!g.deck.length) fail("The BruinCard deck is empty.");
-    pay(g, seat, costOf(g, seat, "card"));
+    if (!g.deck.length) fail(g.rivalry ? "Rivalry Week is played without BruinCards." : "The BruinCard deck is empty.");
+    pay(g, seat, COST.card);
     const p = g.players[seat], card = g.deck.pop();
     bump(g.stats[seat].bought, HONORS.includes(card) ? "honor" : card);
     if (HONORS.includes(card)) p.honors.push(card);
@@ -410,27 +419,17 @@ const ACTIONS = {
   roll(g, seat) {
     mustTurn(g, seat);
     mustPhase(g, "roll");
-    const d = [1 + pick(g, 6), 1 + pick(g, 6)], sum = d[0] + d[1];
+    const d = g.fixed || [1 + pick(g, 6), 1 + pick(g, 6)], sum = d[0] + d[1];
     g.dice = d;
     g.rolls[sum]++;
     for (const [n, b] of Object.entries(g.buildings)) for (const h of geoOf(g).nodes[n].hexes) g.stats[b.s].due += (b.l * pips(g.hexes[h].num)) / 36; // what the odds promise on any roll
-    log(g, "roll", { seat, d });
+    if (g.rivalry) { g.fixed = null; rollWeek(g); }
+    log(g, "roll", { seat, d, ...(g.rivalry && { event: g.event }) });
+    if (g.rivalry) return flow(g);
     g.phase = "main";
-    if (g.rivalry && d[0] === d[1]) everyoneDraws(g);
-    if (sum === 7) {
-      g.stats[seat].sevens++;
-      g.discard = {};
-      g.players.forEach((p, i) => { const n = total(p.hand); if (n > handLimit(g, i)) g.discard[i] = Math.floor(n / 2); });
-      g.back = "main";
-      g.phase = Object.keys(g.discard).length ? "discard" : "robber";
-      return;
-    }
+    if (sum === 7) return seven(g);
     payOut(g, sum);
-    if (sum === 8 && g.opts.clap && g.bank.spirit > 0) {
-      move(g, g.bank, g.players[seat].hand, { spirit: 1 });
-      gain(g, seat, "clap", { spirit: 1 });
-      log(g, "clap", { seat });
-    }
+    if (sum === 8) clap(g);
   },
 
   discard(g, seat, { cards }) {
@@ -444,17 +443,18 @@ const ACTIONS = {
     lose(g, seat, "discard", cards);
     delete g.discard[seat];
     log(g, "discard", { seat, n: need });
-    if (!Object.keys(g.discard).length) g.phase = "robber";
+    if (!Object.keys(g.discard).length) g.phase = g.after || "robber";
   },
 
   robber(g, seat, { hex }) {
     mustTurn(g, seat);
     mustPhase(g, "robber");
     if (hex === g.robber) fail("The Trojan has to move somewhere new.");
-    if (!canRob(g, hex, seat)) fail("Friendly Trojan is on: that would hit someone with only 2 points.");
-    g.robber = hex;
+    if (!canRob(g, hex, seat)) fail(g.chased && !g.hexes[hex]?.num ? "Chase him to a hex with a number." : "Friendly Trojan is on: that would hit someone still on their starting points.");
+    g.robber = hex; g.chased = false;
     log(g, "robber", { seat, hex });
     const v = victimsAt(g, hex, seat);
+    if (g.sweep) { for (const i of v) steal(g, seat, i); g.sweep = false; g.phase = g.back; return; } // Joe Bruin takes from everyone there
     if (v.length > 1) { g.victims = v; g.phase = "steal"; return; }
     if (v.length) steal(g, seat, v[0]);
     g.phase = g.back;
@@ -520,7 +520,7 @@ const ACTIONS = {
   bank(g, seat, { give, get }) {
     mustTurn(g, seat);
     mustPhase(g, "main");
-    if (!RES.includes(give) || !RES.includes(get) || give === get) fail("Pick two different resources.");
+    if (!cardsIn(g).includes(give) || !cardsIn(g).includes(get) || give === get) fail("Pick two different cards.");
     const r = rate(g, seat, give), p = g.players[seat];
     if (p.hand[give] < r) fail(`You need ${r} of those to swap.`);
     if (!g.bank[get]) fail("The bank is out of that.");
@@ -533,10 +533,11 @@ const ACTIONS = {
 
   offer(g, seat, { give, want }) {
     mustPhase(g, "main");
+    if (inPair(g)) fail("In a paired turn you can only trade with the bank.");
     give = clean(give);
     want = clean(want);
     if (!total(give) || !total(want)) fail("Both sides have to put something in.");
-    if (RES.some((r) => give[r] && want[r])) fail("You can't trade a card for the same card.");
+    if (ALL.some((r) => give[r] && want[r])) fail("You can't trade a card for the same card.");
     if (!has(g.players[seat].hand, give)) fail("You don't have those cards.");
     // Off turn you can only deal with whoever's turn it is. Anyone without the cards has said no already.
     const asked = seat === g.turn ? g.players.map((_, i) => i).filter((i) => i !== seat) : [g.turn];
@@ -571,64 +572,8 @@ const ACTIONS = {
     g.offers = g.offers.filter((o) => !(o.id === id && o.from === seat));
   },
 
-  /* Rivalry Week */
-
-  guard(g, seat, { node }) {
-    if (!g.rivalry) fail("Guards are part of Rivalry Week.");
-    mustBuild(g, seat);
-    if (!spots.guard(g, seat).includes(node)) fail("Post a guard at one of your buildings that has none.");
-    pay(g, seat, costOf(g, seat, "guard"));
-    g.buildings[node].guard = true;
-    g.stats[seat].guards++;
-    log(g, "guard", { seat, node });
-  },
-
-  senior(g, seat, { node }) {
-    mustBuild(g, seat);
-    if (!spots.senior(g, seat).includes(node)) fail("Only a guard who is already posted can become a senior.");
-    pay(g, seat, COST.senior);
-    g.buildings[node].senior = true;
-    log(g, "senior", { seat, node });
-  },
-
-  perk(g, seat, { card }) {
-    if (!g.rivalry) fail("Perk cards are part of Rivalry Week.");
-    mustPhase(g, "main");
-    mustTurn(g, seat);
-    const p = g.players[seat], at = p.perks.indexOf(card);
-    if (at < 0) fail("You don't have that card.");
-    const why = perkBlocked(g, seat, card);
-    if (why) fail(why);
-    p.perks.splice(at, 1);
-    g.stats[seat].perks++;
-    log(g, "perkplay", { seat, card });
-    PERK_DOES[card](g, seat);
-  },
-
-  scrub(g, seat, { node }) {
-    mustBuild(g, seat);
-    if (!spots.scrub(g, seat).includes(node)) fail("That building isn't painted.");
-    pay(g, seat, COST.scrub);
-    delete g.buildings[node].paint;
-    log(g, "scrub", { seat, node });
-  },
-
-  program(g, seat, { name }) {
-    if (!g.rivalry) fail("Programs are part of Rivalry Week.");
-    mustPhase(g, "main");
-    mustTurn(g, seat);
-    if (!PROGRAMS.includes(name)) fail("Pick one of the three programs.");
-    const p = g.players[seat], at = p.programs[name];
-    if (at >= 3) fail("That program is as good as it gets.");
-    if (p.buzz < PROGRAM_COST[at]) fail(`That takes ${PROGRAM_COST[at]} Buzz.`);
-    p.buzz -= PROGRAM_COST[at];
-    p.programs[name]++;
-    log(g, "program", { seat, name, level: at + 1 });
-    drawPerk(g, seat, name);
-  },
-
   raise(g, seat, { on }) {
-    if (!g.opts.passing) fail("Passing periods are turned off for this game.");
+    if (!g.opts.passing || paired(g)) fail("Passing periods are turned off for this game.");
     if (g.players.length < 5) fail("Passing periods are for games of 5 or more.");
     if (g.turn === seat && g.phase !== "passing") fail("It's already your turn.");
     g.players[seat].raised = !!on;
@@ -641,9 +586,18 @@ const ACTIONS = {
     }
     mustTurn(g, seat);
     mustPhase(g, "main");
+    if (g.rivalry && g.players[seat].perks.length > PERK_LIMIT) fail(`You can keep ${PERK_LIMIT} perk cards. Play one or put one back first.`);
     g.offers = [];
     g.freeWalks = 0;
+    if (g.rivalry) Object.assign(g, { fleet: [], meet: [], credit: false, freeUps: 0 });
     const n = g.players.length, queue = [];
+    if (paired(g)) {
+      if (inPair(g)) { g.turn = g.pair; g.pair = null; return nextTurn(g); }
+      g.pair = seat;
+      g.turn = (seat + 3) % n;
+      g.turns++;
+      return log(g, "paired", { seat: g.turn, after: seat });
+    }
     if (n >= 5) {
       for (let k = 1; k < n; k++) {
         const s = (seat + k) % n;
@@ -674,102 +628,31 @@ function nextTurn(g) {
   g.turn = (g.turn + 1) % g.players.length;
   g.turns++;
   if (g.turn === g.first) { g.round++; g.race.push(g.players.map((_, i) => points(g, i))); }
-  if (g.rivalry && --g.rivalry.left <= 0) gameDay(g);
   const p = g.players[g.turn];
   p.fresh = { joe: 0, bus: 0, fair: 0, pass: 0 };
   p.raised = false;
   g.phase = "roll";
   g.played = false;
   g.offered = 0;
-  g.rush = false;
   g.dice = null;
   log(g, "turn", { seat: g.turn });
 }
 
-// Game day: the rivals come for the Bruin Bear. Hold them off with enough guards, or wake up to fresh paint.
-function gameDay(g) {
-  const each = g.players.map((_, i) => guardsOf(g, i)), guards = allGuards(g), need = rivals(g), held = guards >= need, painted = [];
-  let top = [];
-  if (held) {
-    const most = Math.max(...each);
-    top = each.flatMap((n, i) => (n === most ? [i] : []));
-    if (top.length === 1) g.players[top[0]].pins++;
-    else for (const i of top) addBuzz(g, i, 2);
-  } else {
-    const least = Math.min(...each);
-    each.forEach((n, i) => {
-      if (n !== least || Object.values(g.buildings).some((b) => b.s === i && b.paint)) return; // never more than one each, so nobody is shut down
-      const hit = Object.keys(g.buildings).map(Number).filter((k) => g.buildings[k].s === i).sort((a, b) => worth(g, b) - worth(g, a))[0];
-      if (hit === undefined) return;
-      g.buildings[hit].paint = true;
-      painted.push(hit);
-    });
-  }
-  for (const b of Object.values(g.buildings)) { // everyone goes home to sleep, except seniors, who stay on as regular guards
-    if (!b.senior) delete b.guard;
-    delete b.senior;
-  }
-  g.rivalry = { left: weekOf(g.players.length), raids: g.rivalry.raids + 1 };
-  log(g, "gameday", { held, guards, need, top, painted });
+// A 7: big hands lose half, then whoever rolled moves the Trojan.
+export function seven(g) {
+  g.stats[g.turn].sevens++;
+  g.discard = {};
+  g.players.forEach((p, i) => { const n = total(p.hand); if (n > handLimit(g, i)) g.discard[i] = Math.floor(n / 2); });
+  g.back = "main";
+  g.after = g.rivalry && !g.rivalry.raids ? "main" : "robber"; // in Rivalry Week he waits for the first game day
+  g.phase = Object.keys(g.discard).length ? "discard" : g.after;
 }
-const worth = (g, n) => g.buildings[n].l * geoOf(g).nodes[n].hexes.reduce((t, h) => t + pips(g.hexes[h].num), 1); // how much a building earns
-
-/* perk cards */
-
-function drawPerk(g, seat, program) {
-  const p = g.players[seat];
-  if (p.perks.length >= PERK_LIMIT) return addBuzz(g, seat, 1); // a full hand turns the card into Buzz
-  const card = PERKS[program][pick(g, 3)];
-  p.perks.push(card);
-  log(g, "perk", { seat, program, secret: { seats: [seat], card } });
-}
-// Doubles: a campus-wide event. Everyone draws from the program they have grown the most.
-function everyoneDraws(g) {
-  g.players.forEach((p, i) => {
-    const best = PROGRAMS.reduce((a, k) => (p.programs[k] > p.programs[a] ? k : a));
-    if (p.programs[best]) drawPerk(g, i, best);
-  });
-}
-function takeFrom(g, seat, want) { // as much of it as the bank still has
-  const got = Object.fromEntries(Object.entries(want).map(([r, n]) => [r, Math.min(n, g.bank[r])]));
-  move(g, g.bank, g.players[seat].hand, got);
-  gain(g, seat, "card", got);
-  log(g, "took", { seat, cards: got });
-}
-const richer = (g, seat) => g.players.map((_, i) => i).filter((i) => i !== seat && handSize(g.players[i]) > handSize(g.players[seat]));
-const roadworks = (g) => g.hexes.findIndex((h, i) => h.res === "construction" && i !== g.robber);
-export function perkBlocked(g, seat, card) { // why it would do nothing right now
-  if (card === "curve" && !richer(g, seat).length) return "Nobody has more cards than you.";
-  if (card === "walkon" && !spots.guard(g, seat).length) return "All your buildings are guarded.";
-  if (card === "crowd" && (g.hexes[g.robber].res === "construction" || roadworks(g) < 0)) return "The Trojan is already stuck in construction.";
-  if (card === "rush" && g.rush) return "The bank already trades you 2:1 this turn.";
-  if (card === "mic" && (g.freeWalks || count(g, seat).walk >= LIMIT.walk || !spots.walk(g, seat).length)) return "You have nowhere to put a walk.";
-  return "";
-}
-const PERK_DOES = {
-  hours: (g, s) => takeFrom(g, s, { books: 1, research: 1 }),
-  curve: (g, s) => { for (const i of richer(g, s)) steal(g, s, i); },
-  credit: (g, s) => addBuzz(g, s, 2),
-  walkon: (g, s) => {
-    const node = spots.guard(g, s).sort((a, b) => worth(g, b) - worth(g, a))[0];
-    g.buildings[node].guard = true;
-    g.stats[s].guards++;
-    log(g, "guard", { seat: s, node });
-  },
-  tailgate: (g, s) => takeFrom(g, s, { coffee: 1, spirit: 1, swipes: 1 }),
-  crowd: (g, s) => { g.robber = roadworks(g); log(g, "robber", { seat: s, hex: g.robber }); },
-  rush: (g) => { g.rush = true; },
-  mural: (g, s) => {
-    const [node] = spots.scrub(g, s);
-    if (node !== undefined) { delete g.buildings[node].paint; log(g, "scrub", { seat: s, node }); }
-    addBuzz(g, s, 1);
-  },
-  mic: (g) => { g.freeWalks = 1; },
-};
-
-function addBuzz(g, seat, n) {
-  g.players[seat].buzz += n;
-  g.stats[seat].buzz += n;
+export function clap(g) { // the 8-Clap. Says whether it paid
+  if (!g.opts.clap || g.bank.spirit <= 0) return false;
+  move(g, g.bank, g.players[g.turn].hand, { spirit: 1 });
+  gain(g, g.turn, "clap", { spirit: 1 });
+  log(g, "clap", { seat: g.turn });
+  return true;
 }
 
 function nextSetup(g) {
@@ -788,22 +671,24 @@ function nextSetup(g) {
   g.turn = (g.first + k) % n;
 }
 
-function payOut(g, sum) {
-  const geo = geoOf(g), list = [], buzz = {};
+export function payOut(g, sum) { // hands back who got something
+  const geo = geoOf(g), list = [];
   g.hexes.forEach((h, i) => {
     if (h.num !== sum) return;
     const by = {};
     for (const n of geo.hexes[i].nodes) {
       const b = g.buildings[n];
       if (!b) continue;
-      if (b.paint || (i === g.robber && !b.guard)) { g.stats[b.s].blocked += b.l; continue; }
-      by[b.s] = (by[b.s] || 0) + b.l;
-      if (b.l === 2) buzz[b.s] = (buzz[b.s] || 0) + 1;
+      if (i === g.robber) { g.stats[b.s].blocked += b.l; continue; }
+      const good = g.rivalry && b.l === 2 && GOOD_OF[h.res]; // a landmark's second card, on three of the five
+      by[b.s] ??= {};
+      bump(by[b.s], h.res, good ? 1 : b.l);
+      if (good) bump(by[b.s], good);
     }
-    for (const [s, n] of Object.entries(by)) list.push({ hex: i, seat: Number(s), res: h.res, n });
+    for (const [s, got] of Object.entries(by)) for (const res in got) list.push({ hex: i, seat: Number(s), res, n: got[res] });
   });
   // If the bank can't cover a resource, nobody gets it, unless only one player is owed.
-  for (const r of RES) {
+  for (const r of ALL) {
     const owed = list.filter((x) => x.res === r);
     let sumOwed = owed.reduce((n, x) => n + x.n, 0);
     if (sumOwed <= g.bank[r]) continue;
@@ -821,7 +706,7 @@ function payOut(g, sum) {
     gain(g, x.seat, "roll", { [x.res]: x.n });
   }
   log(g, "yield", { list: paid });
-  if (g.rivalry) for (const s in buzz) addBuzz(g, Number(s), buzz[s]);
+  return new Set(paid.map((x) => x.seat));
 }
 
 function steal(g, seat, from) {
@@ -847,7 +732,7 @@ function swap(g, o, other) {
   log(g, "trade", { seat: o.from, with: other, give: o.give, want: o.want });
 }
 
-function updateLongest(g) {
+export function updateLongest(g) {
   const lens = g.players.map((p, i) => (p.walk = longestWalk(g, i)));
   const max = Math.max(...lens), was = g.longest;
   if (max < 5) g.longest = -1;
@@ -869,7 +754,7 @@ function freshen(g) {
 
 export function apply(g, seat, action) {
   if (g.phase === "over") fail("The game is over.");
-  const run = Object.hasOwn(ACTIONS, action?.type) && ACTIONS[action.type];
+  const t = action?.type, run = Object.hasOwn(ACTIONS, t) ? ACTIONS[t] : Object.hasOwn(WEEK, t) && WEEK[t];
   if (!run) fail("Unknown move.");
   if (!g.players[seat]) fail("You don't have a seat.");
   run(g, seat, action);
@@ -911,19 +796,20 @@ export function prospects(g, node) {
 
 export function view(g, seat) {
   const over = g.phase === "over";
-  const { rng, deck, stats, race, ...open } = g;
+  const { rng, deck, decks, stats, race, ...open } = g;
   return {
     ...open,
     ...(over && { stats, race }),
     // On your turn: which resources anyone else holds, so you don't ask for something nobody has.
-    ...(seat === g.turn && g.phase === "main" && { held: Object.fromEntries(RES.map((r) => [r, g.players.some((p, i) => i !== seat && p.hand[r] > 0)])) }),
+    ...(seat === g.turn && g.phase === "main" && !inPair(g) && { held: Object.fromEntries(cardsIn(g).map((r) => [r, g.players.some((p, i) => i !== seat && p.hand[r] > 0)])) }),
     deckN: deck.length,
+    ...(decks && { decksN: Object.fromEntries(Object.entries(decks).map(([k, d]) => [k, d.length])), asks: g.asks.map((a) => seen(g, a, seat)) }),
     events: g.events.map(({ secret, ...e }) =>
       (secret && (over || secret.seats.includes(seat)) ? { ...e, ...secret, seats: undefined } : e)),
     players: g.players.map((p, i) => {
       const cardsN = Object.values(p.cards).reduce((a, b) => a + b, 0) + p.honors.length;
       const base = { name: p.name, color: p.color, joes: p.joes, walk: p.walk, raised: p.raised, handN: total(p.hand), cardsN, points: openPoints(g, i),
-        ...(p.programs && { buzz: p.buzz, pins: p.pins, programs: p.programs, perksN: p.perks.length }) };
+        ...(p.programs && { pins: p.pins, prizes: p.prizes, programs: p.programs, perksN: p.perks.length }) };
       return i === seat || over
         ? { ...base, hand: p.hand, cards: p.cards, fresh: p.fresh, honors: p.honors, ...(p.perks && { perks: p.perks }), points: points(g, i) }
         : base;

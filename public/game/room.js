@@ -1,6 +1,7 @@
 // One room: its lobby, its game and who is connected. Knows nothing about sockets or storage, so it
 // runs the same in the Cloudflare worker, in the page (js/local.js, for games against bots only) and in tests. The host passes in the time and random seeds.
 import { create, upgrade, apply, takeBack, view, waiting, has, RES } from "./engine.js";
+import { PERK_LIMIT } from "./rivalry.js";
 import { next, think, SKILL } from "./bots.js";
 import { SIZES } from "./board.js";
 import { SEAT } from "./theme.js";
@@ -12,7 +13,7 @@ const OFFER_MS = 15_000;  // how long a bot keeps its trade offer open for peopl
 const NO_TAKERS_MS = 1500; // the same, when nobody still thinking has the cards for it
 const BOT_MS = 900;
 const SPEED = { normal: 1, fast: 0.4, instant: 0.1 }; // how much of their usual pause bots take
-const BUILDS = ["walk", "dorm", "landmark", "guard", "senior", "scrub"];
+const BUILDS = ["walk", "dorm", "landmark", "guard", "promote", "duty", "locker", "program"];
 const UNDO_MS = 8000, UNDOS = 3; // how long a build can be taken back, and how often in one turn
 const KEEP_CHAT = 60;
 
@@ -22,7 +23,7 @@ const fail = (m) => { throw new Error(m); };
 export class Room {
   constructor(code, saved) {
     Object.assign(this, {
-      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, rivalry: false, size: "auto", timer: 0, bots: "medium", speed: "normal" },
+      code, seats: [], host: null, opts: { map: "campus", points: 10, clap: true, friendly: false, passing: false, paired: true, rivalry: false, size: "auto", timer: 0, bots: "medium", speed: "normal" },
       game: null, chat: [], chatId: 0, since: 0, waitKey: "", nextId: 1, startedAt: 0, endedAt: 0,
     }, saved);
     this.opts = { rivalry: false, size: "auto", speed: "normal", ...this.opts }; // rooms saved before these existed
@@ -151,9 +152,10 @@ export class Room {
         // Rivalry Week hands out more points, so the usual target moves with it.
         if (typeof o.rivalry === "boolean" && o.rivalry !== cur.rivalry) {
           cur.rivalry = o.rivalry;
+          cur.clap = !o.rivalry; // Cities & Knights has no such rule, so there it is something to add
           if (cur.points === (o.rivalry ? 10 : 13)) cur.points = o.rivalry ? 13 : 10;
         }
-        for (const k of ["clap", "friendly", "passing"]) if (typeof o[k] === "boolean") cur[k] = o[k];
+        for (const k of ["clap", "friendly", "passing", "paired"]) if (typeof o[k] === "boolean") cur[k] = o[k];
         return;
       }
       case "start": {
@@ -190,7 +192,7 @@ export class Room {
 
   // Every move a person makes. A build can be taken back for a few seconds, as long as nobody has done anything since.
   act(i, a, now) {
-    const g = this.game, u = this.undo, turn = `${g.round} ${g.turn} ${g.phase}`;
+    const g = this.game, u = this.undo, turn = `${g.turns} ${g.turn} ${g.phase}`;
     if (a?.type === "undo") {
       if (u?.seat !== i || now > u.until + 700) fail("It's too late to take that back."); // a little grace for a slow line
       this.undo = null;
@@ -201,7 +203,7 @@ export class Room {
     const was = BUILDS.includes(a?.type) && mine() ? structuredClone({ ...g, events: [] }) : null, nth = (this.undos?.turn === turn ? this.undos.n : 0) + 1;
     if (!was) this.undo = null;
     apply(g, i, a);
-    this.undo = was && nth <= UNDOS && `${g.round} ${g.turn} ${g.phase}` === turn ? { seat: i, kind: a.type, was, turn, nth, until: now + UNDO_MS } : null;
+    this.undo = was && nth <= UNDOS && `${g.turns} ${g.turn} ${g.phase}` === turn ? { seat: i, kind: a.type, was, turn, nth, until: now + UNDO_MS } : null;
   }
 
   ended(now) { if (this.game?.phase === "over") this.endedAt ||= now; }
@@ -251,7 +253,7 @@ export class Room {
     const move = next(g, this.isBot, this.opts.bots || "medium");
     if (move && (["answer", "raise"].includes(move.action.type) || now >= this.since + this.pace(move))) {
       try { this.undo = null; apply(g, move.seat, move.action); } catch { // a bot must never freeze the table: skip the move, and the turn if it is theirs
-        if (g.phase === "main" && g.turn === move.seat && move.action.type !== "answer") { g.freeWalks = 0; apply(g, move.seat, { type: "end" }); }
+        if (g.phase === "main" && g.turn === move.seat && move.action.type !== "answer") { this.endFor(move.seat); }
         return { at: now + BOT_MS, changed: true };
       }
       return { at: now + (["answer", "raise"].includes(move.action.type) ? 1 : 0), changed: true };
@@ -274,7 +276,7 @@ export class Room {
 
     // Only bots to wait for, yet none has a move: end the turn rather than sit there.
     if (!times.length && g.phase === "main" && this.isBot(g.turn)) {
-      apply(g, g.turn, { type: "end" });
+      this.endFor(g.turn);
       return { at: now + BOT_MS, changed: true };
     }
 
@@ -300,9 +302,16 @@ export class Room {
   // Turn timer: the whole turn shares one budget, other decisions get a shorter one of their own.
   deadline(i) {
     const g = this.game, ms = this.opts.timer * 1000;
-    const key = g.phase === "discard" || g.phase === "passing" ? `${g.phase}${g.round}${g.turn}${i}` : `t${g.round}${g.turn}${g.setup?.i ?? ""}`;
+    const key = ["discard", "passing", "ask"].includes(g.phase) ? `${g.phase}${g.turns}${g.turn}${i}` : `t${g.turns}${g.turn}${g.setup?.i ?? ""}`;
     if (this.clockKey !== key) { this.clockKey = key; this.clockAt = this.since; }
     return this.clockAt + (g.phase === "main" || g.phase === "roll" ? ms : Math.max(20_000, ms / 2));
+  }
+
+  endFor(i) { // ends a turn for someone, leaving free pieces unused and putting back any perk card over the limit
+    const g = this.game;
+    g.freeWalks = 0;
+    while (g.players[i].perks?.length > PERK_LIMIT) apply(g, i, { type: "toss", card: g.players[i].perks.at(-1) });
+    apply(g, i, { type: "end" });
   }
 
   // Time is up: make the least costly legal move for them.
@@ -310,8 +319,7 @@ export class Room {
     const g = this.game;
     this.undo = null;
     if (g.phase === "main") {
-      if (g.freeWalks) g.freeWalks = 0;
-      apply(g, i, { type: "end" });
+      this.endFor(i);
     } else if (g.phase === "passing") apply(g, i, { type: "end" });
     else if (g.phase === "roll") { apply(g, i, { type: "roll" }); }
     else apply(g, i, think(g, i));

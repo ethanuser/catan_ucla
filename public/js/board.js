@@ -50,6 +50,8 @@ const hexPath = (r) => "M" + [0, 1, 2, 3, 4, 5].map((k) => corner(k, r).map((v) 
 /* ---------- pieces, drawn around 0,0 ---------- */
 
 const EDGE = "#14171f";
+const star = (x, y) => `<path d="m0-10 3 6.200 6.800.900-5 4.700 1.300 6.700L0 5.300l-6.100 3.200 1.300-6.700-5-4.700 6.800-.900z" transform="translate(${x} ${y}) scale(.86)" fill="#ffd100" stroke="${EDGE}" stroke-width="2.200" stroke-linejoin="round"/>`;
+const FLAG = { academics: "#2f7fe0", athletics: "#1f9d55", arts: "#9a4fe0" };
 export const pieceArt = {
   walk: (c) => `<rect x="-5" y="-23" width="10" height="46" rx="3" fill="${c}" stroke="${EDGE}" stroke-width="2.600"/>`,
   dorm: (c) => `<path class="shade" d="M-15 14V-3L0-17 15-3V14Z" transform="translate(3 4)"/>
@@ -62,12 +64,24 @@ export const pieceArt = {
     <path d="M-12-6 0-14 12-6" fill="${c}" stroke="${EDGE}" stroke-width="2.600" stroke-linejoin="round"/>
     <path d="M-24-14h12M12-15h12" stroke="${EDGE}" stroke-width="2"/>
     <path d="M-5 19V8a5 5 0 0 1 10 0v11ZM-20-8h4v7h-4zM16-9h4v7h-4zM-20 5h4v6h-4zM16 5h4v6h-4z" fill="${EDGE}" fill-opacity=".78"/>`,
-  guard: (c) => `<path class="shade" d="M0 20C-11 15-16 8-16-2v-12L0-20l16 6v12C16 8 11 15 0 20Z" transform="translate(2 3)"/>
+  // Guards wear a paw on a white shield. One star for a senior, two for a captain. Off duty the shield is dark and the paw asleep.
+  guard: (c, rank = 1, on = true) => `<path class="shade" d="M0 20C-11 15-16 8-16-2v-12L0-20l16 6v12C16 8 11 15 0 20Z" transform="translate(2 3)"/>
     <path d="M0 20C-11 15-16 8-16-2v-12L0-20l16 6v12C16 8 11 15 0 20Z" fill="${c}" stroke="${EDGE}" stroke-width="2.600"/>
-    <path d="M0 13C-7 10-10 5-10-1v-8L0-13l10 4v8C10 5 7 10 0 13Z" fill="#fff" fill-opacity=".92"/><g fill="${EDGE}"><circle cx="-5" cy="-3" r="2.300"/><circle cx="0" cy="-5.500" r="2.300"/><circle cx="5" cy="-3" r="2.300"/><path d="M0-1c3 0 5 3 5 5s-2 2.500-5 2.500S-5 6-5 4s2-5 5-5Z"/></g>`,
-  senior: (c) => `${pieceArt.guard(c)}<path d="m0-27 3 6.200 6.800.900-5 4.700 1.300 6.700L0-12.800l-6.100 3.300 1.300-6.700-5-4.700 6.800-.900z" transform="translate(13 12) scale(.92)" fill="#ffd100" stroke="${EDGE}" stroke-width="2.200" stroke-linejoin="round"/>`,
-  scrub: () => `<g transform="translate(-17 -17) scale(1.42)" fill="none" style="stroke: var(--brush, ${EDGE})" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round">${ICONS.brush}</g>`,
-  paint: () => `<g fill="#990000" stroke="#ffc72c" stroke-width="1.600" stroke-linejoin="round"><path d="M-19-9c6-7 13-3 18-6s13-5 18 2c4 6-1 9 1 13s-1 6-3 5-2-6-5-6-2 10-5 10-1-9-5-9-2 13-5.500 13S-10 0-14 0s-3 4-5.500 3-2-8 .500-12Z"/></g>`,
+    <path d="M0 13C-7 10-10 5-10-1v-8L0-13l10 4v8C10 5 7 10 0 13Z" fill="${on ? "#fff" : "#2b3442"}" fill-opacity=".94"/>${on
+    ? `<g fill="${EDGE}"><circle cx="-5" cy="-3" r="2.300"/><circle cx="0" cy="-5.500" r="2.300"/><circle cx="5" cy="-3" r="2.300"/><path d="M0-1c3 0 5 3 5 5s-2 2.500-5 2.500S-5 6-5 4s2-5 5-5Z"/></g>`
+    : `<path d="M-6-3h5l-5 6h5M2-7h4l-4 5h4" fill="none" stroke="#cfd8e4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`}${rank > 1 ? star(rank > 2 ? 6 : 13, 12) : ""}${rank > 2 ? star(17, 12) : ""}`,
+  senior: (c) => pieceArt.guard(c, 2),
+  captain: (c) => pieceArt.guard(c, 3),
+  promote: (c) => pieceArt.guard(c, 2),
+  duty: (c) => `${pieceArt.guard(c)}<circle cx="13" cy="12" r="10.500" fill="#1b9a55" stroke="${EDGE}" stroke-width="2.200"/><path d="m8.500 12 3.200 3.400 6-6.600" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+  send: (c) => `<g transform="translate(-6 0) scale(.86)">${pieceArt.guard(c)}</g><path d="M8-1h16M17-9l8 8-8 8" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M8-1h16M17-9l8 8-8 8" fill="none" stroke="${EDGE}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+  chase: (c) => `<g transform="translate(9 5) scale(.72)">${pieceArt.trojan()}</g><g transform="translate(-11 -4) scale(.78)">${pieceArt.guard(c)}</g>`,
+  locker: () => `<rect class="shade" x="-13" y="-17" width="28" height="38" rx="2"/><rect x="-14" y="-19" width="28" height="38" rx="2" fill="#8fa3ba" stroke="${EDGE}" stroke-width="2.600"/><path d="M0-19v38M-10-13h6M-10-9h6M4-13h6M4-9h6M-4 1v5M4 1v5" stroke="${EDGE}" stroke-width="2.200" stroke-linecap="round"/>`,
+  flag: (c) => `<path d="M0 20V-20" stroke="${EDGE}" stroke-width="4.600" stroke-linecap="round"/><path d="M0 20V-20" stroke="#ffd100" stroke-width="2" stroke-linecap="round"/><path d="M1-20c8-5 12 4 21 0v14c-9 4-13-5-21 0Z" fill="${c}" stroke="${EDGE}" stroke-width="2.400" stroke-linejoin="round"/>`,
+  flagship: (c) => `<g transform="translate(0 6) scale(.86)">${pieceArt.landmark(c)}</g><g transform="translate(-1 -13) scale(.62)">${pieceArt.flag("#ffd100")}</g>`,
+  truck: (c) => `<rect class="shade" x="-23" y="-14" width="48" height="32" rx="4"/><path d="M-25-17H9v29h-34ZM9-8h9l8 10v10H9Z" fill="${c}" stroke="${EDGE}" stroke-width="2.600" stroke-linejoin="round"/>
+    <path d="M-20-9H4v10h-24Z" fill="#fff8e6" stroke="${EDGE}" stroke-width="2"/><path d="M-23-10H7l-3-6h-24Z" fill="#ffd100" stroke="${EDGE}" stroke-width="2" stroke-linejoin="round"/><path d="M13-4h4l5 6h-9Z" fill="#dcefff"/>
+    <g fill="${EDGE}" stroke="#fff" stroke-width="1.800"><circle cx="-15" cy="13" r="5.500"/><circle cx="16" cy="13" r="5.500"/></g>`,
   trojan: () => `<ellipse cx="2" cy="25" rx="19" ry="6" fill="#000" opacity=".4"/>
     <path d="M-15 24c0-14 5-19 15-19s15 5 15 19Z" fill="#990000" stroke="${EDGE}" stroke-width="2.400"/>
     <path d="M-12-2C-12-15-6-20 1-20s12 6 12 15V7l-6 3V0H3v10h-5V0h-6v9l-4-3Z" fill="#ffc72c" stroke="${EDGE}" stroke-width="2.400" stroke-linejoin="round"/>
@@ -95,7 +109,7 @@ export class Board {
   /* ---------- ground: drawn once per game ---------- */
 
   setup(g) {
-    const key = JSON.stringify([g.size, g.opts.map, g.hexes, g.stops]);
+    const key = JSON.stringify([g.size, g.opts.map, g.hexes.map((h) => h.place), g.stops]);
     if (key !== this.key) { this.key = key; this.laying = this.lay(g, key); }
     return this.laying; // whoever asks while the photos are still loading waits for them too
   }
@@ -114,10 +128,10 @@ export class Board {
     Object.assign(back.style, { left: -cx * k - m + "px", top: -cy * k - m + "px", width: AERIAL.w * k + 2 * m + "px", height: AERIAL.h * k + 2 * m + "px" });
     this.inner.append(back, this.ground(g, core, { unit, cx, cy }), (this.svg = s("svg", { class: "layer" })));
     this.svg.append(
-      (this.gPorts = s("g")), (this.gHexes = s("g")), (this.gWalks = s("g", {}, "<g></g><g></g>")), (this.gBuild = s("g")),
+      (this.gPorts = s("g")), (this.gHexes = s("g")), (this.gWalks = s("g", {}, "<g></g><g></g>")), (this.gBuild = s("g")), (this.gGuards = s("g")), (this.gTruck = s("g", { class: "truck" })),
       (this.gTrojan = s("g", { class: "trojan" }, `<g class="size">${pieceArt.trojan()}</g>`)), (this.gCorners = s("g", { class: "corners" })), (this.gSpots = s("g", { class: "spots" })), (this.gAsk = s("g")),
     );
-    this.built = {}; this.cornerEls = {}; this.tips = {};
+    this.built = {}; this.posts = {}; this.cornerEls = {}; this.tips = {};
     this.trojanPlaced = false;
     this.laid = {};
     this.drawHexes(g);
@@ -182,6 +196,8 @@ export class Board {
   /* ---------- the parts of a hex that stay put ---------- */
 
   drawHexes(g) {
+    this.nums = String(g.hexes.map((h) => h.num));
+    this.gHexes.replaceChildren();
     this.hexEls = this.geo.hexes.map((h, i) => {
       const { place, res, num } = g.hexes[i], r = RESOURCE[res], hot = num === 6 || num === 8;
       const el = s("g", { class: "hex", transform: `translate(${h.x * U} ${h.y * U})` });
@@ -218,17 +234,21 @@ export class Board {
 
   update(g) {
     this.g = g;
+    if (this.nums !== String(g.hexes.map((h) => h.num))) { this.drawHexes(g); this.spotKey = null; } // two hexes swapped numbers
     for (const n in this.built) if (!g.buildings[n]) { this.built[n].el.remove(); delete this.built[n]; } // taken back
     for (const e in this.laid) if (g.walks[e] === undefined) { this.laid[e].els.forEach((el) => el.remove()); delete this.laid[e]; }
     for (const [n, b] of Object.entries(g.buildings)) {
-      const key = `${b.s}${b.l}${b.senior ? "s" : b.guard ? "g" : ""}${b.paint ? "p" : ""}`, was = this.built[n]?.key?.slice(0, 2);
+      const flag = Object.keys(g.flags || {}).find((k) => g.flags[k].node === Number(n)), key = `${b.s}${b.l}${b.locker ? "k" : ""}${flag || ""}`, was = this.built[n]?.key?.slice(0, 2);
       if (this.built[n]?.key === key) continue;
       this.built[n]?.el.remove();
       const p = this.geo.nodes[n], el = s("g", { transform: `translate(${p.x * U} ${p.y * U})`, class: "piece" });
-      el.innerHTML = `<g class="size"><g class="${was === `${b.s}${b.l}` ? "" : "pop"}">${pieceArt[b.l === 2 ? "landmark" : "dorm"](SEAT[g.players[b.s].color].color)}</g>${b.paint ? `<g transform="translate(0 ${b.l === 2 ? -5 : -7}) scale(${b.l === 2 ? 0.95 : 0.62})"><g class="splat">${pieceArt.paint()}</g></g>` : ""}${b.guard ? `<g transform="translate(${b.l === 2 ? 22 : 15} -16) scale(.62)"><g class="pop">${pieceArt[b.senior ? "senior" : "guard"](SEAT[g.players[b.s].color].color)}</g></g>` : ""}</g>`;
+      el.innerHTML = `<g class="size"><g class="${was === `${b.s}${b.l}` ? "" : "pop"}">${pieceArt[b.l === 2 ? "landmark" : "dorm"](SEAT[g.players[b.s].color].color)}</g>${flag ? `<g transform="translate(0 -27) scale(.62)"><g class="${this.built[n]?.key?.includes(flag) ? "" : "pop"}">${pieceArt.flag(FLAG[flag])}</g></g>` : ""}${b.locker ? `<g transform="translate(-22 12) scale(.42)">${pieceArt.locker()}</g>` : ""}</g>`;
       this.gBuild.append(el);
       this.built[n] = { key, el };
     }
+    this.updateGuards(g);
+    const t = g.truck, spot = t && this.geo.hexes[t.hex], parked = t ? `${t.s} ${t.hex}` : "";
+    if (this.parked !== parked) { this.parked = parked; this.gTruck.innerHTML = t ? `<g transform="translate(${spot.x * U - 56} ${spot.y * U + 2})"><g class="size"><g class="pop"><g transform="scale(.74)">${pieceArt.truck(SEAT[g.players[t.s].color].color)}</g></g></g></g>` : ""; }
     // Walks run right into each other where one player's meet. All outlines lie under all colors, so the joins look solid.
     for (const [e, seat] of Object.entries(g.walks)) {
       if (!this.laid[e]) {
@@ -251,6 +271,22 @@ export class Board {
       if (!this.trojanPlaced) { this.gTrojan.getBoundingClientRect(); this.gTrojan.style.transition = ""; this.trojanPlaced = true; }
     }
     this.hexEls.forEach((el, i) => el.classList.toggle("blocked", i === g.robber));
+  }
+
+  // Guards stand on corners. One that walks somewhere else slides there.
+  updateGuards(g) {
+    const all = g.guards || {}, gone = [];
+    for (const n in this.posts) if (!all[n] || all[n].s !== this.posts[n].s) { gone.push({ n, s: this.posts[n].s }); this.posts[n].el.remove(); delete this.posts[n]; }
+    for (const [n, q] of Object.entries(all)) {
+      const key = `${q.s}${q.rank}${q.on}`;
+      if (this.posts[n]?.key === key) continue;
+      const p = this.geo.nodes[n], i = this.posts[n] ? -1 : gone.findIndex((x) => x.s === q.s), from = i >= 0 && this.geo.nodes[gone.splice(i, 1)[0].n];
+      const el = s("g", { transform: `translate(${p.x * U} ${p.y * U})`, class: "piece" }, `<g class="walker"><g class="size"><g class="${this.posts[n] || from ? "" : "pop"}"><g transform="scale(.8)">${pieceArt.guard(SEAT[g.players[q.s].color].color, q.rank, q.on)}</g></g></g></g>`);
+      this.posts[n]?.el.remove();
+      this.gGuards.append(el);
+      if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches) el.firstChild.animate([{ transform: `translate(${(from.x - p.x) * U}px, ${(from.y - p.y) * U}px)` }, { transform: "none" }], { duration: 520, easing: "cubic-bezier(.4,0,.2,1)" });
+      this.posts[n] = { key, el, s: q.s };
+    }
   }
 
   // Light up the hexes a roll paid out on.
@@ -280,26 +316,29 @@ export class Board {
 
   // groups: [["dorm", [ids]], ...] with kinds dorm, walk, landmark (node or edge indexes) or hex. quiet: places you
   // may use without having asked to; they only show under the pointer, and always ask before anything is built.
-  spots(groups, color = "#fff", quiet = false) {
+  // pics: { kind: art } where the button that asks should show something else than a piece of that kind.
+  spots(groups, color = "#fff", quiet = false, pics = {}) {
     groups = (groups || []).filter(([, ids]) => ids.length);
-    const key = JSON.stringify([groups, color, quiet]);
+    const key = JSON.stringify([groups, color, quiet, Object.values(pics)]);
     if (key === this.spotKey) return;
     this.unpick();
     this.spotKey = key;
     this.spotSet = new Set(groups.flatMap(([kind, ids]) => ids.map((id) => kind + id)));
     this.spotColor = color;
+    this.pics = pics;
     this.quiet = quiet;
     this.spotEls = {};
     this.gSpots.replaceChildren();
     this.host.classList.toggle("choosing", groups.length > 0 && !quiet);
     this.host.classList.toggle("quiet", quiet);
-    this.host.classList.toggle("raiding", groups.some(([kind]) => kind === "hex"));
+    this.host.classList.toggle("raiding", groups.some(([kind]) => kind === "hex") && !pics.hex);
+    this.host.classList.toggle("hexing", groups.some(([kind]) => kind === "hex"));
     this.hexEls?.forEach((el, i) => el.classList.toggle("target", this.spotSet.has("hex" + i)));
     for (const [kind, ids] of groups) {
       if (kind === "hex") continue;
       for (const id of ids) {
         const { x, y, line } = this.spotAt(kind, id);
-        const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "guard", "senior", "scrub"].includes(kind) ? 30 : 15}"/>`);
+        const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "promote", "duty", "send", "chase", "locker", "drill", "lose", "pull", "flag"].includes(kind) ? 30 : 15}"/>`);
         if (kind === "dorm" && this.tips[id]) el.dataset.tip = this.tips[id];
         el.addEventListener("click", () => { if (!this.dragged) this.pick(kind, id); });
         this.spotEls[kind + id] = el;
@@ -309,7 +348,7 @@ export class Board {
   }
   spotAt(kind, id) {
     if (kind === "hex") { const h = this.geo.hexes[id]; return { x: h.x * U, y: h.y * U }; }
-    if (kind !== "walk") { const n = this.geo.nodes[id]; return { x: n.x * U, y: n.y * U }; }
+    if (!["walk", "detour"].includes(kind)) { const n = this.geo.nodes[id]; return { x: n.x * U, y: n.y * U }; }
     const { a, b } = this.geo.edges[id], A = this.geo.nodes[a], B = this.geo.nodes[b], at = (t) => [(A.x + (B.x - A.x) * t) * U, (A.y + (B.y - A.y) * t) * U];
     const [x, y] = at(0.5), [x1, y1] = at(0.24), [x2, y2] = at(0.76);
     return { x, y, line: `x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"`, turn: (Math.atan2(B.y - A.y, B.x - A.x) * 180) / Math.PI + 90 };
@@ -329,7 +368,7 @@ export class Board {
     this.spotEls[kind + id]?.classList.add("chosen");
     if (kind === "hex") this.hexEls[id].classList.add("chosen");
     const side = this.view.y + y * this.view.z < this.pad.top + 90 ? 1 : -1; // under the spot when there is no room above it
-    const art = kind === "hex" ? pieceArt.trojan() : `<g transform="rotate(${turn || 0})">${pieceArt[kind](this.spotColor)}</g>`;
+    const art = this.pics[kind] ?? (kind === "hex") ? this.pics[kind] || pieceArt.trojan() : `<g transform="rotate(${turn || 0})">${pieceArt[kind](this.spotColor)}</g>`;
     const el = s("g", { class: "ask", transform: `translate(${x} ${y})`, role: "button", "aria-label": "Confirm" }, `<g class="inv"><g transform="translate(0 ${side * 54})"><g class="bubble">
       <rect x="-31" y="-31" width="62" height="62" rx="10"/><g transform="translate(0 ${kind === "hex" ? -1 : 1})">${art}</g></g></g></g>`);
     el.addEventListener("click", () => { if (!this.dragged) this.commit({ kind, id }); });

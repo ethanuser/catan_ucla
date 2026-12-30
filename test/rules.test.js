@@ -38,8 +38,8 @@ const early = ({ text, heads, defs }) => defs.flatMap((d) => {
 for (const page of ["basics", "rivalry"]) test(`${page}: no word is used before it is explained`, () => assert.deepEqual(early(read(page)), []));
 
 test("the basics never lean on the expansion, and the expansion explains all of its own words", () => {
-  const basics = read("basics"), rivalry = read("rivalry"), own = ["Guard", "Senior guard", "Scrub", "game day", "painted", "Bear Defender pin", "Buzz", "programs", "Perk cards"];
+  const basics = read("basics"), rivalry = read("rivalry"), own = ["Guard", "Guard duty", "Promotion", "Senior guard", "Captain", "Lockers", "Grant", "Pennant", "Ticket", "rivals", "game day", "painted", "Bear Defender pin", "programs", "flagship", "Perk cards"];
   for (const w of own) assert.ok(rivalry.defs.some((d) => d.word === w), `${w} is explained`);
-  for (const w of own) assert.doesNotMatch(basics.text, stem(w));
+  for (const w of own) if (w !== "rivals") assert.doesNotMatch(basics.text, stem(w)); // the basics do name Rivalry Week
   for (const w of ["Walk", "Dorm", "Landmark", "Bus stops", "Trojan", "BruinCard", "construction", "Spirit"]) assert.ok(basics.defs.some((d) => d.word === w), `${w} is explained`);
 });

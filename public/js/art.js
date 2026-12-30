@@ -1,8 +1,8 @@
 // Pictures for words: any text that names a card or a piece can show that card or piece in front of the name.
-import { RES } from "../game/engine.js";
-import { RESOURCE, PIECE, PROGRAM, PERK, CARDS, HONOR, SEAT } from "../game/theme.js";
+import { ALL as KINDS } from "../game/engine.js";
+import { RESOURCE, PIECE, PROGRAM, PERK, PRIZE, CARDS, HONOR, SEAT } from "../game/theme.js";
 import { pieceArt } from "./board.js";
-import { h, icon, ico } from "./ui.js";
+import { h, icon } from "./ui.js";
 
 let mine = SEAT[0].color; // pieces come in your color
 export const useColor = (c) => { mine = c; };
@@ -10,21 +10,21 @@ export const useColor = (c) => { mine = c; };
 export const art = (kind, color = mine) => h("span.art-piece", { html: `<svg viewBox="-30 -30 60 60" aria-hidden="true">${pieceArt[kind](color)}</svg>` });
 export const chip = (cls, name) => h("i.tip-card", { class: cls, "aria-hidden": "true", html: icon(name) });
 export const resChip = (r) => chip(r, RESOURCE[r].icon);
-const buzz = () => h("span.buzz-ico", { "aria-hidden": "true" }, ico("bolt"));
 
 const cards = new Map([
-  ...RES.map((r) => [RESOURCE[r].name, () => resChip(r)]),
+  ...KINDS.map((r) => [RESOURCE[r].name, () => resChip(r)]),
   ...Object.values(CARDS).map((c) => [c.name, () => chip("deck", c.icon)]),
   ...Object.values(HONOR).map((c) => [c.name, () => chip("honor", "trophy")]),
   ...Object.values(PERK).map((c) => [c.name, () => chip("perk", c.icon)]),
-  ...Object.values(PROGRAM).map((p) => [p.name, () => chip("program-chip", p.icon)]),
+  ...Object.values(PRIZE).map((c) => [c.name, () => chip("honor", c.icon)]),
+  ...Object.entries(PROGRAM).map(([k, p]) => [p.name, () => chip(`program-chip ${k}`, p.icon)]),
   ["BruinCard", () => chip("deck", "idcard")], ["BruinCards", () => chip("deck", "idcard")],
   ["perk card", () => chip("perk", "cards")], ["perk cards", () => chip("perk", "cards")],
-  ["Buzz", buzz], ["Trojan", () => art("trojan")],
+  ["Trojan", () => art("trojan")],
 ]);
 const pieces = new Map(["walk", "dorm", "landmark", "guard"].flatMap((k) => [k, k + "s"].map((w) => [w, () => art(k)])));
-for (const w of ["senior", "seniors"]) pieces.set(w, () => art("senior"));
-const named = new Map(["walk", "dorm", "landmark", "guard", "senior"].map((k) => [PIECE[k].name, () => art(k)]));
+for (const [w, k] of [["senior guard", "senior"], ["captain", "captain"], ["flagship", "flagship"], ["lockers", "locker"]]) for (const x of [w, w + "s", w[0].toUpperCase() + w.slice(1)]) pieces.set(x, () => art(k));
+const named = new Map([...["walk", "dorm", "landmark", "guard", "locker"].map((k) => [PIECE[k].name, () => art(k)]), ["Senior guard", () => art("senior")], ["Captain", () => art("captain")], ["Flagship", () => art("flagship")]]);
 
 const finder = (map) => new RegExp(`\\b(${[...map.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 const CARD_WORDS = finder(cards), ALL = new Map([...cards, ...pieces]), ALL_WORDS = finder(ALL);

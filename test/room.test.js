@@ -36,7 +36,7 @@ test("lobby: names and colors stay unique, host rules hold, eight seats at most"
   assert.equal(new Set(r.seats.map((s) => s.name)).size, 8);
   assert.equal(r.join(tok(50), "Late", 0), -1, "a ninth person watches");
   r.handle(tok(0), { t: "opts", opts: { points: 99, map: "moon", clap: false, timer: 90 } }, 0, 1);
-  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, rivalry: false, size: "auto", timer: 90, bots: "medium", speed: "normal" });
+  assert.deepEqual(r.opts, { map: "campus", points: 10, clap: false, friendly: false, passing: false, paired: true, rivalry: false, size: "auto", timer: 90, bots: "medium", speed: "normal" });
 });
 
 test("the host can change how well bots play, even during a game", () => {
@@ -181,7 +181,7 @@ test("a table of bots and one person who never answers anything still moves on",
       if (!at) { // waiting on the person: do the least they can, but never answer an offer
         assert.ok(waiting(r.game).includes(0), `stuck in ${r.game.phase} with nobody to wait for`);
         const m = think(r.game, 0);
-        r.handle(tok(0), { t: "act", a: r.game.phase === "main" ? { type: "end" } : m }, clock.now, 1);
+        r.handle(tok(0), { t: "act", a: r.game.phase !== "main" ? m : r.game.players[0].perks?.length > 4 ? { type: "toss", card: r.game.players[0].perks[0] } : { type: "end" } }, clock.now, 1);
         turns++;
         clock.now += 1;
       } else clock.now = Math.max(clock.now + 1, at);
@@ -302,4 +302,27 @@ test("taking back keeps a name changed meanwhile, and a move the timer made ends
   assert.ok(r.undo);
   r.hurry(me);
   assert.equal(r.undo, null);
+});
+
+test("a paired turn in a hosted room: builds can be taken back, and the timer ends a stalled one", () => {
+  const r = lobby(6), clock = { now: 1000 };
+  r.handle(tok(0), { t: "opts", opts: { rivalry: true, timer: 45 } }, 0, 1);
+  assert.equal(r.opts.clap, false, "the 8-Clap goes off with Rivalry Week");
+  r.handle(tok(0), { t: "start" }, 0, 1);
+  const g = () => r.game, on = [0, 1, 2, 3, 4, 5].map(tok);
+  r.online = new Set(r.seats.map((s) => s.id));
+  for (let k = 0; k < 40 && g().phase === "setup"; k++) r.act(g().turn, think(g(), g().turn), 1000);
+  const a = g().turn, b = (a + 3) % 6;
+  Object.assign(g(), { phase: "main", asks: [], steps: [] });
+  r.act(a, { type: "end" }, 2000);
+  assert.deepEqual([g().turn, g().pair, r.state(on[b], 2000).game.pair], [b, a, a]);
+  for (const x of ["coffee", "spirit"]) { g().players[b].hand[x]++; g().bank[x]--; }
+  const had = Object.keys(g().walks).length;
+  r.act(b, { type: "walk", edge: spots.walk(g(), b)[0] }, 3000);
+  assert.equal(r.state(on[b], 3100).undo.kind, "walk");
+  r.act(b, { type: "undo" }, 3200);
+  assert.deepEqual([Object.keys(g().walks).length, g().turn, g().pair], [had, b, a]);
+  clock.now = 4000;
+  assert.ok(run(r, clock, () => g().pair === null), "the timer ends it");
+  assert.deepEqual([g().turn, g().phase], [(a + 1) % 6, "roll"]);
 });

@@ -8,6 +8,10 @@ export const RESOURCE = {
   books: { name: "Books", color: "#2774ae", ink: "#fff", icon: "book" },
   research: { name: "Research", color: "#1f8a70", ink: "#fff", icon: "flask" },
   construction: { name: "Construction", color: "#8b8f97", ink: "#fff", icon: "cone" },
+  // Goods, only in Rivalry Week. They are paper cards in the color of the program they grow.
+  grants: { name: "Grants", color: "#f6efdc", ink: "#1f66c4", icon: "scroll" },
+  pennants: { name: "Pennants", color: "#f6efdc", ink: "#157a44", icon: "pennant" },
+  tickets: { name: "Tickets", color: "#f6efdc", ink: "#7d33c4", icon: "ticket" },
 };
 
 export const PIECE = {
@@ -16,27 +20,49 @@ export const PIECE = {
   landmark: { name: "Landmark", icon: "landmark", worth: "2 points" },
   card: { name: "BruinCard", icon: "idcard", worth: "" },
   guard: { name: "Guard", icon: "shield", worth: "" },
-  senior: { name: "Senior guard", icon: "shield", worth: "" },
-  scrub: { name: "Scrub", icon: "brush", worth: "" },
+  promote: { name: "Promotion", icon: "up", worth: "" },
+  duty: { name: "Guard duty", icon: "clock", worth: "" },
+  locker: { name: "Lockers", icon: "locker", worth: "" },
+  program: { name: "Program level", icon: "up", worth: "" },
 };
+export const RANK = ["", "Guard", "Senior guard", "Captain"]; // each counts for as much as its rank
 
-// Rivalry Week's programs. levels: what each one gives you, for good.
+// Rivalry Week's programs. levels: a name for each. third: what level 3 lets you do for the rest of the game.
 export const PROGRAM = {
-  academics: { name: "Academics", icon: "book", levels: ["Hold up to 10 cards when a 7 is rolled", "BruinCards cost no Swipes", "2 points"] },
-  athletics: { name: "Athletics", icon: "medal", levels: ["Guards cost no Swipes", "Each of your guards counts for 1 more", "2 points"] },
-  arts: { name: "Arts", icon: "palette", levels: ["The bank trades you 3:1 for anything", "The bank trades you 2:1 for anything", "2 points"] },
+  academics: { name: "Academics", icon: "book", levels: ["Study Group", "Tutoring Center", "Honors Program", "Research Institute", "Number 1 Public"], third: "Your senior guards can be promoted to captain" },
+  athletics: { name: "Athletics", icon: "medal", levels: ["Intramurals", "Club Team", "Varsity", "Conference Champs", "National Champs"], third: "Whenever a roll other than a 7 brings you nothing, take any 1 resource" },
+  arts: { name: "Arts", icon: "palette", levels: ["Open Mic", "Student Show", "Box Office", "Gallery Night", "World Tour"], third: "The bank trades you 2:1 for Grants, Pennants and Tickets" },
 };
 
+// sound: the clip that plays, when it isn't named after the card.
 export const PERK = {
-  hours: { name: "Office Hours", program: "academics", icon: "clock", what: "Take 1 Books and 1 Research from the bank." },
-  curve: { name: "The Curve", program: "academics", icon: "curve", what: "Everyone holding more cards than you gives you 1." },
-  credit: { name: "Extra Credit", program: "academics", icon: "bolt", what: "Take 2 Buzz." },
-  walkon: { name: "Walk-On", program: "athletics", icon: "shield", what: "Post a free guard at your best unguarded building." },
-  tailgate: { name: "Rose Bowl Tailgate", program: "athletics", icon: "football", what: "Take 1 Coffee, 1 Spirit and 1 Swipes from the bank." },
-  crowd: { name: "Home Crowd", program: "athletics", icon: "people", what: "Boo the Trojan back to a construction site." },
-  rush: { name: "Student Rush", program: "arts", icon: "tag", what: "The bank trades you 2:1 for the rest of this turn." },
-  mural: { name: "New Mural", program: "arts", icon: "brush", what: "Your painted building is cleaned for free, and you take 1 Buzz." },
-  mic: { name: "Open Mic", program: "arts", icon: "mic", what: "Place 1 walk for free." },
+  credit: { name: "Scholarship", program: "athletics", icon: "bolt", what: "The next level you buy this turn costs 1 less." },
+  lockers: { name: "Free Lockers", program: "athletics", icon: "locker", sound: "locker", what: "Put lockers in one of your landmarks for free." },
+  haul: { name: "Study Hall", program: "athletics", icon: "book", sound: "hours", what: "Take 2 Books for every Books hex you have a building on." },
+  donor: { name: "Big Donor", program: "athletics", icon: "landmark", what: "Turn a dorm into a landmark for only 2 Research and 1 Books." },
+  labs: { name: "Sports Science", program: "athletics", icon: "flask", what: "Take 2 Research for every Research hex you have a building on." },
+  rooms: { name: "Jersey Swap", program: "athletics", icon: "swap", what: "Swap the numbers of any two hexes, except 2, 6, 8 and 12." },
+  key: { name: "Game Plan", program: "athletics", icon: "dice", what: "Play it before you roll: choose what both number dice show." },
+  bus: { name: "BruinBus", program: "athletics", icon: "bus", what: "Place 2 walks for free." },
+  mentor: { name: "Coach's Pick", program: "athletics", icon: "up", sound: "walkon", what: "Promote up to 2 of your guards for free, one rank each." },
+  joe: { name: "Joe Bruin", program: "academics", icon: "paw", sound: "bruin", what: "Move the Trojan and take a card from everyone with a building there." },
+  transfer: { name: "Transfer Student", program: "academics", icon: "swap", what: "Someone gives up a guard of their choice, and you post one of the same rank." },
+  detour: { name: "Detour", program: "academics", icon: "cone", what: "Remove a walk with a loose end. If it's yours, place it again for free." },
+  drill: { name: "Fire Drill", program: "academics", icon: "flame", what: "Send away someone else's guard who stands on one of your walks." },
+  quiz: { name: "Pop Quiz", program: "academics", icon: "pencil", what: "Everyone with at least as many points as you gives up half their cards." },
+  scout: { name: "Peer Review", program: "academics", icon: "eye", what: "Look at someone's perk cards and take one." },
+  bonfire: { name: "Midnight Yell", program: "academics", icon: "megaphone", sound: "crowd", what: "All your guards go on duty for free." },
+  homecoming: { name: "Commencement", program: "academics", icon: "gift", sound: "tailgate", what: "Everyone with more points than you gives you 2 cards of their choice." },
+  meet: { name: "Swap Meet", program: "arts", icon: "swap", what: "Once with each other player this turn, offer one of your resources. They must give you a Grant, Pennant or Ticket for it if they have one, and they pick which." },
+  backstage: { name: "Backstage Pass", program: "arts", icon: "idcard", sound: "mic", what: "Look at the hand of someone with more points than you and take 2 cards." },
+  truck: { name: "Food Truck", program: "arts", icon: "truck", what: "Park it on a hex you have a building on. The bank trades you that card 2:1, and it's worth 1 point until someone else plays one." },
+  rush: { name: "Student Rush", program: "arts", icon: "tag", what: "Pick a card. The bank trades it to you 2:1 for the rest of this turn." },
+  flyers: { name: "Flyer Blitz", program: "arts", icon: "megaphone", what: "Name a resource. Everyone gives you 2 of it, if they have it." },
+  soldout: { name: "Sold Out", program: "arts", icon: "ticket", what: "Name Grants, Pennants or Tickets. Everyone gives you 1, if they have it." },
+};
+export const PRIZE = {
+  nobel: { name: "Nobel Prize", program: "academics", icon: "medal" },
+  title: { name: "NCAA Title", program: "athletics", icon: "trophy" },
 };
 
 export const CARDS = {
@@ -101,6 +127,12 @@ export const ICONS = {
   trojan: '<path d="M5 13a7 7 0 0 1 14 0v3h-4v-2.500h-2V20h-2v-6.500H9V16H5z"/><path d="M12 6V3M7 7.500C8 4.500 9.500 3 12 3s4.500 1 6 3.500"/>',
   helmet: '<path d="M5 13a7 7 0 0 1 14 0v3h-4v-2.500h-2V20h-2v-6.500H9V16H5z"/><path d="M12 6V3M7 7.500C8 4.500 9.500 3 12 3s4.500 1 6 3.500"/>',
   shield: '<path d="M12 22c5-2 8-5 8-10V5l-8-3-8 3v7c0 5 3 8 8 10Z"/><path d="M9 12l2 2 4-4"/>',
+  pennant: '<path d="M5 2v20M5 4l16 5.500L5 15"/>',
+  locker: '<rect x="4" y="2" width="16" height="20" rx="1.500"/><path d="M12 2v20M7 6h2M7 9h2M15 6h2M15 9h2M9.500 14v2M14.500 14v2"/>',
+  truck: '<path d="M2 6h12v11H2zM14 10h4l4 4v3h-8"/><path d="M4.500 9h7M4.500 9v3h7V9"/><circle cx="6.500" cy="18" r="2"/><circle cx="17.500" cy="18" r="2"/>',
+  pencil: '<path d="M17 3a2.800 2.800 0 0 1 4 4L7.500 20.500 2 22l1.500-5.500ZM15 5l4 4"/>',
+  eye: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  flag: '<path d="M5 22V3M5 4c5-3 8 3 14 0v10c-6 3-9-3-14 0"/>',
   brush: '<path d="M4 20c3 0 5-1 5-4a3 3 0 0 0-3-3c-2.500 0-3 2-3 3.500S2.500 19 2 19.500c.5.300 1.200.500 2 .500Z"/><path d="m8.500 12.500 9-9a1.800 1.800 0 0 1 3 0 1.800 1.800 0 0 1 0 3l-9 9"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   medal: '<circle cx="12" cy="15" r="6"/><path d="M8.500 10 5 3h5l2 5 2-5h5l-3.500 7M12 13v4"/>',
