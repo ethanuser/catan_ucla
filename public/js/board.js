@@ -90,7 +90,8 @@ export const pieceArt = {
 
 export class Board {
   // confirm: () => true when a spot should ask before it counts. onPick runs when that question opens or closes.
-  constructor(host, { onSpot, onHex, onPick = () => {}, confirm = () => false }) {
+  // still: just a picture, that can't be dragged or zoomed.
+  constructor(host, { onSpot, onHex, onPick = () => {}, confirm = () => false, still = false }) {
     this.host = host;
     Object.assign(this, { onSpot, onHex, onPick, confirm });
     this.picked = null;
@@ -102,7 +103,7 @@ export class Board {
     this.world.append(this.inner);
     host.append(this.world);
     this.view = { x: 0, y: 0, z: 1 };
-    this.gestures();
+    if (!still) this.gestures();
     new ResizeObserver(() => (this.moved ? this.go(this.view) : this.fit(false))).observe(host); // keep your place if you moved the map
   }
 

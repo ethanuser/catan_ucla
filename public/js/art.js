@@ -1,8 +1,9 @@
 // Pictures for words: any text that names a card or a piece can show that card or piece in front of the name.
 import { ALL as KINDS } from "../game/engine.js";
+import { STEPS } from "../game/rivalry.js";
 import { RESOURCE, PIECE, PROGRAM, PERK, PRIZE, CARDS, HONOR, SEAT } from "../game/theme.js";
 import { pieceArt } from "./board.js";
-import { h, icon } from "./ui.js";
+import { h, ico, icon } from "./ui.js";
 
 let mine = SEAT[0].color; // pieces come in your color
 export const useColor = (c) => { mine = c; };
@@ -10,9 +11,20 @@ export const useColor = (c) => { mine = c; };
 export const art = (kind, color = mine) => h("span.art-piece", { html: `<svg viewBox="-30 -30 60 60" aria-hidden="true">${pieceArt[kind](color)}</svg>` });
 export const chip = (cls, name) => h("i.tip-card", { class: cls, "aria-hidden": "true", html: icon(name) });
 export const resChip = (r) => chip(r, RESOURCE[r].icon);
+export const one = (r) => RESOURCE[r].name.replace(/^(Swipe|Grant|Pennant|Ticket)s$/, "$1"); // what a single card is called
+
+const DOTS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+export const die = (n, red) => h("span.die", { "aria-label": n, class: red ? "first" : "" }, Array.from({ length: 9 }, (_, i) => h("i", { class: DOTS[n]?.includes(i + 1) ? "on" : "" })));
+export const eventDie = (ev) => h("span.die.event", { class: ev, "aria-label": PROGRAM[ev]?.name || "Rivals" }, PROGRAM[ev] ? ico(PROGRAM[ev].icon) : art("trojan"));
+// The rivals' way to campus: where they are, how many are coming, and how much the guards on duty add up to.
+export const march = (at, need, have) => {
+  const versus = () => h("span.versus", {}, h("span.raid", {}, art("trojan"), h("b", {}, need)), h("span.held", {}, ico("shield"), h("b", {}, have)));
+  return [...Array.from({ length: STEPS }, (_, i) => h("span.step", { class: i === at ? "at" : i < at ? "past" : "" }, h("i"), i === at && versus())),
+    h("span.step.goal", {}, h("i"), at >= STEPS ? versus() : h("b", {}, STEPS - at))];
+};
 
 const cards = new Map([
-  ...KINDS.map((r) => [RESOURCE[r].name, () => resChip(r)]),
+  ...KINDS.flatMap((r) => [RESOURCE[r].name, one(r)].map((x) => [x, () => resChip(r)])),
   ...Object.values(CARDS).map((c) => [c.name, () => chip("deck", c.icon)]),
   ...Object.values(HONOR).map((c) => [c.name, () => chip("honor", "trophy")]),
   ...Object.values(PERK).map((c) => [c.name, () => chip("perk", c.icon)]),

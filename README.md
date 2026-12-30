@@ -69,6 +69,7 @@ Small additions:
 - **Bots only, no server:** when everyone else at the table is a bot, the game runs in your browser. It survives a refresh and a dropped connection, stays on that device, and friends can't join it halfway.
 - **Bot speed:** Normal, Fast or Instant, in the same places. Bots still give people time to answer a trade.
 - **Passing period:** off unless the host turns it on. With 5 or more players, raise your hand to build at the end of someone else's turn. This keeps big games moving.
+- **Show me:** the rule book can play its trickier steps on a small board, using the real rules (`public/js/scenes.js`).
 - **Map size:** 19, 30, 44 or 61 hexes. The host can go larger than the player count needs.
 - **Trading:** you can only ask for cards someone has, and anyone without them says no automatically.
 - **Friendly Trojan:** optional. The Trojan can't hit anyone still on 2 points.

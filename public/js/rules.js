@@ -1,21 +1,21 @@
 // How to play: a card that floats over the game while you keep playing, or the same pages in a window of their own.
 import { COST } from "../game/engine.js";
 import { PAYS, PERKS, PERK_LIMIT, LEVELS, STEPS } from "../game/rivalry.js";
-import { RESOURCE, PIECE, PROGRAM, PERK, PRIZE, CARDS, AWARD } from "../game/theme.js";
+import { RESOURCE, PIECE, PROGRAM, PERK, PRIZE, CARDS, AWARD, SEAT } from "../game/theme.js";
 import { h, ico, icon } from "./ui.js";
-import { art, chip, resChip, rich } from "./art.js";
+import { art, chip, die, one, resChip, rich } from "./art.js";
+import { showMe, toggleDemo } from "./demo.js";
 
-const one = (r) => RESOURCE[r].name.replace(/^(Swipe|Grant|Pennant|Ticket)s$/, "$1"); // a single card
 const { Kit } = window;
 const PAGES = [{ value: "basics", label: "Basics", icon: "dice", text: "Basics" }, { value: "rivalry", label: "Rivalry Week", icon: "shield", text: "Rivalry Week" }, { value: "names", label: "Names", icon: "swap", text: "Names" }];
 // These pages are read top to bottom, so nothing may be mentioned before the line that explains it.
 // *Stars* mark that line: they become a <dfn>, and test/rules.test.js checks that no page uses the word earlier.
 const say = (t) => t.split("*").map((part, i) => (i % 2 ? h("dfn", {}, rich(part, { pieces: true })) : rich(part, { pieces: true })));
-const why = (t) => h("span.why", {}, say(t));
+const why = (t, demo) => h("span.why", {}, say(t), demo && showMe(demo));
 const para = (t) => h("p", {}, say(t));
 const part = (t) => h("h3.part", {}, t);
-const pair = (from, pic, to, text) => h("li", {}, h("span.from", {}, from), h("span.to", {}, typeof pic === "string" ? ico(pic) : pic, h("b", {}, to.split("*").map((x, i) => (i % 2 ? h("dfn", {}, x) : x)))), text && why(text)); // its picture is already in front
-const cost = (k, text) => h("li", {}, h("span.to", {}, k === "card" ? chip("deck", "idcard") : art(k), h("dfn", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => h("span", { "data-tip": RESOURCE[r].name }, resChip(r))))), why(text));
+const pair = (from, pic, to, text, demo) => h("li", {}, h("span.from", {}, from), h("span.to", {}, typeof pic === "string" ? ico(pic) : pic, h("b", {}, to.split("*").map((x, i) => (i % 2 ? h("dfn", {}, x) : x)))), text && why(text, demo)); // its picture is already in front
+const cost = (k, text, demo) => h("li", {}, h("span.to", {}, k === "card" ? chip("deck", "idcard") : art(k), h("dfn", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => h("span", { "data-tip": RESOURCE[r].name }, resChip(r))))), why(text, demo));
 
 // The names page: the card you know, then the card that does its job here.
 const face = (cls, name, label) => h("span.swap-card", {}, h("i.big-card", { class: cls, "aria-hidden": "true", html: icon(name) }), h("b", {}, label));
@@ -25,6 +25,8 @@ const res = (cls, name, label, r, text) => swap(face(cls, name, label), face(r, 
 const dev = (name, label, c, text) => swap(face("was-dev", name, label), face("deck", c.icon, c.name), text);
 const PLAIN = "#c9ced6"; // the familiar pieces, in nobody's color
 const old = { road: () => art("walk", PLAIN), settlement: () => art("dorm", PLAIN), city: () => h("span.art-piece", { html: `<svg viewBox="-30 -30 60 60"><path d="M-22 18V-2h18v-10l10-9 10 9v30z" fill="${PLAIN}" stroke="#14171f" stroke-width="2.600" stroke-linejoin="round"/><path d="M-4-2v20M2-6h8v7H2zM-17 5h7v7h-7z" fill="none" stroke="#14171f" stroke-width="2.200"/></svg>` }) };
+
+const seat = (i) => h("i.pair-seat", { style: { "--c": SEAT[i].color, "--ink": SEAT[i].ink } }, i + 1);
 
 // The first time these are met, so said in full.
 const CARD_TEXT = { [CARDS.joe.name]: "Move the Trojan to another hex and take a card, just like on a 7. The only one you can also play before you roll.", [CARDS.pass.name]: "Name one of the five cards. Everyone gives you all of theirs." };
@@ -45,7 +47,7 @@ export const PAGE = {
     para("Everyone places a dorm with a walk beside it, then a second pair in reverse order. These are free. Your second dorm pays right away: 1 card from each hex it touches."),
     part("Your turn"),
     h("ul.pairs", {},
-      pair("First", "dice", "Roll", "Every hex with that number pays everyone who has a building on it, not just you"),
+      pair("First", "dice", "Roll", "Every hex with that number pays everyone who has a building on it, not just you", "pay"),
       pair("Then, in any order", "swap", "Trade", "Swap with the other players, or give the bank 4 of one card for 1 of another. They can only trade with you, not with each other"),
       pair("", art("dorm"), "Build", "As much as you can pay for"),
       pair("On the edge of the map", "bus", "*Bus stops*", "Build beside one and the bank gives you a better deal: 3 for 1, or 2 for 1 on the card it shows")),
@@ -53,7 +55,7 @@ export const PAGE = {
     para("Nothing pays on a 7. Instead:"),
     h("ul.pairs", {},
       pair("First", "hand", "Big hands shrink", "Anyone holding more than 7 cards gives up half"),
-      pair("Then", art("trojan"), "The *Trojan* moves", "The roller sends him to a different hex and takes a random card from someone with a building there. That hex pays nothing until he leaves")),
+      pair("Then", art("trojan"), "The *Trojan* moves", "The roller sends him to a different hex and takes a random card from someone with a building there. That hex pays nothing until he leaves", "seven")),
     part("BruinCards"),
     h("ul.costs", {}, cost("card", "A surprise card, kept hidden. Play one per turn, but not on the turn you buy it")),
     h("ul.perk-list.flat", {}, Object.values(CARDS).map((c) => h("li", {}, chip("deck", c.icon), h("span", {}, h("dfn", {}, c.name), " ", say(CARD_TEXT[c.name] || c.what)))),
@@ -67,7 +69,7 @@ export const PAGE = {
     h("ul.pairs", {},
       pair("", "clap", "*8-Clap*", "Whoever rolls an 8 also takes 1 Spirit from the bank"),
       pair("", art("trojan"), "*Friendly Trojan*", "He leaves anyone still on 2 points alone"),
-      pair("5 or more players", "hand", "*Passing period*", "Raise your hand during someone's turn and you may build when it ends. Rivalry Week has paired turns instead"),
+      pair("5 or more players", "hand", "*Passing period*", "Raise your hand during someone's turn and you may build when it ends. In Rivalry Week something else takes its place"),
       pair("", "shield", "Rivalry Week", "A bigger expansion with its own page"))],
   names: () => [
     h("div.swap-head", {}, h("b", {}, "Catan"), h("b", {}, "Westwood")),
@@ -93,7 +95,7 @@ export const PAGE = {
       swap(face("was-award", "crown", "Metropolis"), stand(art("flagship"), "Flagship"), "2 points on top of the landmark"),
       swap(face("was-barbarian", "ship", "Barbarians"), stand(art("trojan"), "Rivals")),
       swap(face("was-barbarian", "army", "Barbarian attack"), face("gameday", "calendar", "Game day")),
-      swap(face("was-barbarian", "flame", "Pillaged city"), stand(art("dorm"), "Painted landmark"), "It's a dorm again"),
+      swap(face("was-barbarian", "flame", "Pillaged city"), stand(art("dorm"), "Painted landmark"), "Turns back into a dorm"),
       swap(face("was-award", "medal", "Defender of Catan"), face("honor", "shield", "Bear Defender pin"), "1 point"),
       swap(face("was-knight", "sword", "Basic knight"), stand(art("guard"), "Guard")), swap(face("was-knight", "sword", "Strong knight"), stand(art("senior"), "Senior guard")), swap(face("was-knight", "sword", "Mighty knight"), stand(art("captain"), "Captain")),
       swap(face("was-knight", "wheat", "Activate a knight"), face("books", "clock", "Guard duty"), "1 Books"),
@@ -105,57 +107,77 @@ export const PAGE = {
       h("h3", {}, `${PROGRAM[k].name} cards`),
       h("ul.swaps", {}, list.map(([label, c]) => swap(face(`was-${was}`, "cards", label), PRIZE[c] ? face("honor", PRIZE[c].icon, PRIZE[c].name) : face("perk-back", PERK[c].icon, PERK[c].name))))])],
   rivalry: () => [
-    h("p.lead", {}, "An expansion with more to build and more to lose. Your landmarks earn new cards that grow your side of campus, while other schools march on all of you together. Usually played to 13 points."),
-    h("p.jump", {}, "Everything in the basics still applies, except where this page says so. ", h("button.link", { "data-go": "basics" }, "Read those first")),
-    part("What changes"),
+    h("p.lead", {}, "An expansion with more to build and more to lose. The basics still apply, except where this page says so. Usually played to 13 points."),
+    h("p.jump", {}, "New to Westwood? ", h("button.link", { "data-go": "basics" }, "Read the basics first")),
+    part("The big picture"),
     h("ul.pairs", {},
-      pair("Setting up", art("landmark"), "Start with a landmark", "Your second building is a landmark instead of a dorm. It still pays 1 card from each hex at the start"),
-      pair("Not used", chip("deck", "idcard"), "No BruinCards", "So there is no Den award either")),
+      pair("The danger", art("trojan"), "*Rivals*", "Other schools march on campus. When they arrive, everyone defends it together. If that fails, someone's landmark suffers"),
+      pair("The defense", art("guard"), "*Guards*", "New pieces you post on the map to hold the rivals off"),
+      pair("Your own side", "book", "*Programs*", "Academics, Athletics and Arts. You grow them with new kinds of cards, for bonuses and points"),
+      pair("The reward", chip("perk", "cards"), "*Perk cards*", "One-time bonuses that your programs bring in. They take the place of BruinCards, so there is no Den award either")),
+    part("Setting up"),
+    h("ul.pairs", {},
+      pair("Your second building", art("landmark"), "Start with a landmark", "It's a landmark instead of a dorm. It still pays only 1 card from each hex at the start")),
     part("Three new cards"),
-    para("A landmark used to take 2 of the same card. On three kinds of hex it now takes 1 of that card and 1 of a new kind:"),
+    para("On three kinds of hex, a landmark now earns 1 of the usual card and 1 of a new kind, instead of 2 of the same:"),
     h("ul.pairs", {}, [["spirit", "pennants"], ["research", "grants"], ["swipes", "tickets"]].map(([a, b]) => pair(`${RESOURCE[a].name} hex`, h("span.cardsrow", {}, resChip(a), resChip(b)), `1 ${one(a)}, 1 *${one(b)}*`, ""))),
-    para("On Coffee and Books hexes it still takes 2. The new cards are held, traded and lost on a 7 like any other. A dorm never earns them."),
-    part("The third die"),
-    para("You now roll a third die along with the other two. Half of its sides show the Trojan. The other half show one of three symbols, for something further down."),
+    para("On Coffee and Books hexes it still earns 2 of the same. Dorms never earn the new cards. You hold, trade and lose them like any other card."),
+    showMe("goods"),
+    part("Rolling the dice"),
+    para("You now roll three dice. The red and the white one add up as usual, to say which hexes pay. The third one has pictures, and it goes first:"),
     h("ul.pairs", {},
-      pair("It shows the Trojan", art("trojan"), "The *rivals* take a step", `They come down the track on the left of the table, to throw paint on the Bruin Bear and on your landmarks. After ${STEPS} steps they arrive, and that is *game day*`),
-      pair("How many", art("landmark"), "1 for every landmark", "All players' landmarks count")),
-    part("Guards"),
-    para("To protect the campus, you post guards on the map. You can have two of each rank."),
-    h("ul.costs", {}, cost("guard", "Goes on an empty corner beside one of your walks. Counts as 1 against the rivals"),
-      cost("duty", "A new guard is off duty and counts for nothing. Pay this to put it on duty"),
-      cost("promote", "One rank up, once a turn for each guard. A guard becomes a *Senior guard*, who counts as 2. After that comes a *Captain*, who counts as 3, but you have to unlock that rank first")),
-    para("Nobody else can build on a guard's corner or get past it, so guards also break up someone else's longest walk."),
-    para("On a later turn, a guard on duty can do one of these for free, and then it's off duty again:"),
+      pair("Half of its sides", art("trojan"), "The rivals take a step", `They come down the track at the edge of the table. After ${STEPS} steps they arrive, and that is *game day*`),
+      pair("The other half", h("span.cardsrow", {}, Object.entries(PROGRAM).map(([k, p]) => chip(`program-chip ${k}`, p.icon))), "A program", "Some players draw a perk card. Part 9 says who")),
+    part("New things to build"),
+    h("ul.costs", {}, cost("guard", "Goes on an empty corner beside one of your walks. Nobody else can build there or get past it. A new guard is off duty, and doesn't count yet"),
+      cost("duty", "Puts a guard on duty, so that it counts as 1 on game day"),
+      cost("promote", "One rank up, once a turn for each guard. A guard becomes a *Senior guard*, who counts as 2, and then a *Captain*, who counts as 3. Captains have to be unlocked first, with Academics", "guard"),
+      cost("locker", "Go in a landmark. Each lets you hold 2 more cards before a 7 makes you give up half")),
+    para("You can have two guards of each rank, and lockers in three landmarks."),
+    part("Using a guard"),
+    para("On a later turn, a guard who is on duty can do one of these for free. That puts it off duty again."),
     h("ul.pairs", {},
-      pair("Move", art("send"), "Along your own walks", "To any empty corner they reach. If someone's guard of a lower rank stands there, it has to make way"),
-      pair("Chase", art("chase"), "The Trojan away", "When he is on a hex beside the guard. You move him to any hex with a number and take a card, like on a 7")),
-    part("When game day comes"),
-    para("Every guard on duty counts, everyone's together, against the rivals."),
+      pair("Move", art("send"), "Along your own walks", "To any empty corner that they reach. If someone's guard of a lower rank stands there, it has to make way"),
+      pair("Chase", art("chase"), "The Trojan away", "If he is on a hex beside the guard. You move him to any hex with a number and take a card, like on a 7", "chase")),
+    para("Until the first game day, the Trojan can't be moved at all. A 7 still makes big hands give up half."),
+    part("Game day"),
+    para("The rivals have arrived. Everyone's guards stand against them together:"),
     h("ul.pairs", {},
-      pair("Enough guards", "star", "The Bear is safe", "Whoever added the most gets a *Bear Defender pin*, worth 1 point. If players tie for most, there is no pin and they each draw one of the bonus cards further down"),
-      pair("Too few", art("dorm"), "A landmark gets *painted*", "Whoever added the least loses one: it's a dorm again. If players tie for least, each of them loses one. Only players with a landmark to lose are counted"),
-      pair("Either way", "clock", "All guards go off duty", "Then the rivals start over at the top of the track")),
-    para("Until the first game day, the Trojan stays on the gray hex. A 7 still makes big hands give up half. If the host turned on Friendly Trojan, he leaves you alone up to 3 points here, not 2."),
-    part("Programs"),
-    para(`You have three *programs*, each with ${LEVELS} levels. You need a landmark to grow one. Level 1 costs 1 card, level 2 costs 2, and so on up to ${LEVELS}.`),
+      pair("The rivals", art("trojan"), "1 for every landmark", "Count the landmarks of all players"),
+      pair("The guards", art("guard"), "1, 2 or 3 for each one on duty", "Count the guards of all players, by their rank")),
+    h("h4", {}, "The guards have as many or more"),
+    h("ul.pairs", {},
+      pair("The Bear is safe", chip("honor", "shield"), "*Bear Defender pin*", "Goes to whoever added the most. It's worth 1 point. If players tie for most, there is no pin, and each of them draws a perk card instead", "safe")),
+    h("h4", {}, "The rivals have more"),
+    h("ul.pairs", {},
+      pair("Who gets hit", "people", "Whoever added the least", "If players tie for least, all of them. Anyone without a landmark to lose is left out of this"),
+      pair("What happens", art("dorm"), "A landmark is *painted*", "It turns back into a dorm: worth 1 point instead of 2, and earning 1 card instead of 2. Lockers in it are gone. You can build it up to a landmark again for the normal price", "painted")),
+    h("h4", {}, "Either way"),
+    para("All guards go off duty, and the rivals start over at the top of the track."),
+    part("Growing programs"),
+    para(`Each program has ${LEVELS} levels, and is paid for with its own card. Level 1 costs 1 card, level 2 costs 2, and so on. You need a landmark to grow one.`),
     h("div.prog-rules", {}, Object.entries(PROGRAM).map(([k, p]) => h("div", {}, h("b.to", {}, chip(`program-chip ${k}`, p.icon), p.name, h("span.prog-pays", {}, resChip(PAYS[k]), RESOURCE[PAYS[k]].name)),
       h("ol", {}, p.levels.map((l, i) => h("li", {}, h("span.buzz-cost", {}, i + 1), h("span", {}, l, i === 2 && h("small", {}, rich(p.third, { pieces: true }))))))))),
     h("ul.pairs", {},
-      pair("Level 3", "star", "A lasting bonus", "The one written under each program above"),
-      pair("Level 4", art("flagship"), "A *flagship*", "The first player there picks one of their landmarks to turn into it. It's worth 2 more points and can't be painted. It moves to someone who reaches level 5 first, and then it stays for good"),
-      pair("Past level 3", art("landmark"), "Needs its own landmark", "You can't grow that far with only landmarks that are already flagships")),
-    part("Perk cards"),
-    para("*Perk cards* are one-time bonuses. Each program has its own deck."),
+      pair("Level 3", "star", "A lasting bonus", "The one written at level 3 above"),
+      pair("Level 4", art("flagship"), "A *flagship*", "Only for the first player to get there. One of their landmarks becomes the flagship of that program. It's worth 2 more points and can't be painted"),
+      pair("Level 5", "crown", "The flagship for good", "If someone else reaches level 5 before its owner does, the flagship moves to them. After that nobody can take it", "flag")),
+    para("A landmark can only be one flagship. So to go past level 3 in another program, you need another landmark."),
+    part("Drawing and playing perk cards"),
+    para("Each program has its own deck. When the third die shows a program, the red die says who draws a card from it. The higher your level in that program, the more numbers work for you:"),
+    h("ul.draws", {}, Array.from({ length: LEVELS }, (_, i) => h("li", {}, h("span.from", {}, `Level ${i + 1}`), h("span.draw-dice", { "aria-label": i + 2 < 6 ? `1 to ${i + 2}` : "Any number" }, [1, 2, 3, 4, 5, 6].map((n) => { const d = die(n, true); d.className += n <= i + 2 ? "" : " no"; return d; }))))),
     h("ul.pairs", {},
-      pair("The third die shows a program", "dice", "Look at the red die", "Everyone whose level in that program is high enough draws a card from it. Level 1 draws when the red die shows 1 or 2, level 2 up to 3, level 3 up to 4, level 4 up to 5, and level 5 always"),
       pair("Playing them", chip("perk", "cards"), "On your turn", "As many as you like, after you roll, even right after you draw them"),
       pair("Holding them", "hand", `${PERK_LIMIT} at most`, "Put back any more than that when your turn ends")),
     part("With 5 or more players"),
+    para("To keep the wait short, every turn is followed by a small extra turn for someone else, called a *paired turn*. It goes to the player 3 places down the list. Then the next player takes their normal turn. With 5 players:"),
+    h("ul.pair-row", { "aria-label": "Player 1, then a paired turn for player 4. Player 2, then player 5. Player 3, then player 1. Player 4, then player 2. Player 5, then player 3." },
+      [0, 1, 2, 3, 4].map((i) => h("li", {}, seat(i), h("span.pair-small", {}, seat((i + 3) % 5))))),
+    h("p.pair-key", {}, h("span", {}, seat(0), "Normal turn"), h("span", {}, h("span.pair-small", {}, seat(3)), "Paired turn")),
     h("ul.pairs", {},
-      pair("After each turn", "people", "A *paired turn*", "The third player down the list gets a turn too. They can build, trade with the bank, use guards, grow programs and play perk cards, but not roll or trade with players. You can win on it")),
-    part("Lockers"),
-    h("ul.costs", {}, cost("locker", "Go in one of your landmarks, at most three in all. Each lets you hold 2 more cards before a 7 makes you give up half")),
+      pair("In a paired turn you can", "check", "Do almost everything", "Build, trade with the bank, use guards, grow programs and play perk cards"),
+      pair("But you can't", "x", "Roll or trade with players", ""),
+      pair("Reaching the points target", "trophy", "Still wins", "If you get there during your paired turn, you win right away, just like on a normal turn")),
     part("Every perk card"),
     h("div.prog-rules", {}, Object.entries(PROGRAM).map(([k, p]) => h("div", {}, h("b.to", {}, chip(`program-chip ${k}`, p.icon), p.name),
       h("ul.perk-list", {}, Object.entries(PERKS[k]).map(([c, n]) => { const x = PERK[c] || { ...PRIZE[c], what: "Worth 1 point. It counts the moment you draw it." };
@@ -168,7 +190,7 @@ export function rulesBody(page = localStorage.getItem(LAST)) {
   if (!Object.hasOwn(PAGE, page ?? "")) page = "basics";
   const body = h("div.rules", { tabindex: 0 }), seg = h("div.rules-tabs");
   const go = (p) => { body.replaceChildren(...PAGE[p]()); body.scrollTop = 0; localStorage.setItem(LAST, p); };
-  body.addEventListener("click", (e) => { const to = e.target.closest("[data-go]")?.dataset.go; if (to) { tabs.set(to); go(to); } });
+  body.addEventListener("click", (e) => { const demo = e.target.closest("[data-demo]"), to = e.target.closest("[data-go]")?.dataset.go; if (demo) toggleDemo(demo); if (to) { tabs.set(to); go(to); } });
   const tabs = new Kit.Segmented(seg, { options: PAGES, value: page, label: "Rules", onChange: go });
   go(page);
   return { seg, body, get page() { return tabs.value; } };

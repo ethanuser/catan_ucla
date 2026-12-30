@@ -9,7 +9,7 @@ import { connect, newRoom, token } from "./net.js";
 import { playHere, kept, unfinished, soloCode, isSolo, drop } from "./local.js";
 import { Board, aerialCrop, preview, loadPhotos, pieceArt } from "./board.js";
 import { $, h, paint, ico, icon, dialog, plural } from "./ui.js";
-import { art, chip, picture, rich, useColor } from "./art.js";
+import { art, chip, die, eventDie, march, picture, rich, useColor } from "./art.js";
 import { toggleRules, rulesWindow } from "./rules.js";
 import { PAGES, page, summary } from "./stats.js";
 import * as sound from "./sound.js";
@@ -548,8 +548,7 @@ function drawRivalry() {
   ui.track.dataset.tip = `Game day in\t${plural(left, "step")}\nRivals coming\t${need}\nGuards on duty, together\t${have}\n${g.players.map((_, i) => `${S.seats[i].name}\t${each[i]}`).join("\n")}\n${safe ? (most ? (ahead.length > 1 ? "The Bear is safe so far. Tied for most, so a perk card each" : `The Bear is safe so far. ${ahead[0]} would get the pin`) : "Nothing to guard against yet") : `${need - have} more needed between you all, or whoever helps least loses a landmark`}\nThey step closer on half of all rolls`;
   ui.track.className = `track ${safe ? "safe" : ""} ${left <= 2 ? "soon" : ""}`;
   ui.track.style.setProperty("--steps", steps);
-  paint(ui.track, Array.from({ length: steps }, (_, i) => h("span.step", { class: i === R.step ? "at" : i < R.step ? "past" : "" }, h("i"), i === R.step && h("span.versus", {}, h("span.raid", {}, art("trojan"), h("b", {}, need)), h("span.held", {}, ico("shield"), h("b", {}, have))))),
-    h("span.step.goal", {}, h("i"), h("b", {}, left)));
+  paint(ui.track, march(R.step, need, have));
   if (!p) return;
   const placing = AIMS.includes(mode), mine = Object.values(g.guards).filter((q) => q.s === me()), idle = mine.filter((q) => !q.on).length;
   const none = { guard: mine.length ? "No free corner on your walks, or two plain guards already" : "No free corner on your walks", duty: mine.length ? "All your guards are on duty" : "Post a guard first",
@@ -588,9 +587,6 @@ function drawBank() {
 }
 
 /* ---------- what is happening ---------- */
-
-const DOTS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
-const die = (n, k) => h("span.die", { "aria-label": n, class: k === 0 && G().rivalry ? "first" : "" }, Array.from({ length: 9 }, (_, i) => h("i", { class: DOTS[n]?.includes(i + 1) ? "on" : "" })));
 
 function hint() {
   const g = G(), t = g.turn, mine = t === me(), them = (verb) => [who(t), ` ${verb}`];
@@ -661,7 +657,7 @@ function drawDice() { // they sit by the buttons, and you roll by tapping them
   ui.dice.setAttribute("aria-label", ready ? "Roll the dice" : `Rolled ${d[0] + d[1]}`);
   const ev = g.rivalry && (g.event || "rivals"), x = PROGRAM[ev];
   if (g.rivalry && !ready) ui.dice.dataset.tip = x ? `${x.name}\nA perk card for whoever has ${x.name} at level ${Math.max(1, d[0] - 1)} or higher${d[0] === 1 ? "" : `, since the red die shows ${d[0]}`}` : "The rivals take a step"; else delete ui.dice.dataset.tip;
-  paint(ui.dice, ev && h("span.die.event", { class: ev, "aria-label": x ? x.name : "Rivals" }, x ? ico(x.icon) : art("trojan")), ...d.map(die), ...(ready ? [] : [h("b", {}, d[0] + d[1])]));
+  paint(ui.dice, ev && eventDie(ev), ...d.map((n, k) => die(n, !k && !!G().rivalry)), ...(ready ? [] : [h("b", {}, d[0] + d[1])]));
 }
 
 // One short lesson the first time you meet each step. The check puts it away for good.
@@ -1030,7 +1026,7 @@ function perkDialog(c, why) {
   if (pick === "card") { body.append(cardPicks(perkFrom(g, me(), c), play)); foot = null; }
   if (pick === "dice") {
     const at = [0, 0], go = h("button.btn.primary", { disabled: true, onclick: () => play(at) }, "Set the dice");
-    const row = (k) => { const el = h("div.dice-pick", { role: "group", "aria-label": k ? "White die" : "Red die" }, [1, 2, 3, 4, 5, 6].map((n) => { const b = h("button", { "aria-pressed": "false", onclick: () => { at[k] = n; for (const o of el.children) o.setAttribute("aria-pressed", String(o === b)); go.disabled = !at[0] || !at[1]; go.textContent = go.disabled ? "Set the dice" : `Roll ${at[0] + at[1]}`; } }, die(n, k)); return b; })); return el; };
+    const row = (k) => { const el = h("div.dice-pick", { role: "group", "aria-label": k ? "White die" : "Red die" }, [1, 2, 3, 4, 5, 6].map((n) => { const b = h("button", { "aria-pressed": "false", onclick: () => { at[k] = n; for (const o of el.children) o.setAttribute("aria-pressed", String(o === b)); go.disabled = !at[0] || !at[1]; go.textContent = go.disabled ? "Set the dice" : `Roll ${at[0] + at[1]}`; } }, die(n, !k)); return b; })); return el; };
     body.append(row(0), row(1)); foot = h("div.row", {}, go);
   }
   open("card", { title: x.name, cls: "at-hand", body, foot });
