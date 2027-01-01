@@ -188,7 +188,7 @@ function home(note) {
           h("button.btn" + (code || last ? "" : ".primary"), { onclick: (e) => make(e.currentTarget, 0) }, ico("plus"), "New room"),
           h("button.btn", { onclick: (e) => make(e.currentTarget, 3) }, ico("bot"), "Play 3 bots")))),
     h("footer.home-foot", {}, h("button.link", { onclick: credits }, ico("camera"), "Photo credits"), h("span", {}, "A fan project for friends. Not affiliated with UCLA or Catan.")));
-  (store.name ? (code ? room : name) : name).focus();
+  if (!matchMedia("(pointer: coarse)").matches) (store.name ? (code ? room : name) : name).focus(); // on a phone this would open the keyboard over the page
   if (note) Kit.toast(note, "warn");
   loadPhotos();
 }
@@ -325,6 +325,8 @@ function lobby() {
     mount("lobby", rail("lobby"), h("main.lobby-main", {}, lob.seats, lob.room, lob.chat.el));
   }
   if (lob.chat.pour().some((c) => c.seat !== me())) sound.fx("chat");
+  const page = lob.seats.closest(".screen"), top = () => lob.seats.getBoundingClientRect().top, was = top(), joined = lob.count !== S.seats.length && page.scrollTop > 0;
+  lob.count = S.seats.length;
   const people = S.seats.filter((s) => !s.bot && s.on).length;
   if (people > lob.people) sound.fx("join"); // someone knocks and comes in
   lob.people = people;
@@ -332,6 +334,7 @@ function lobby() {
   if (!typing) lobbySeats(); // don't pull the box out from under someone changing their name
   else typing.addEventListener("blur", () => lob && lobbySeats(), { once: true });
   lobbyRoom();
+  if (joined) page.scrollTop += top() - was; // the first bot adds settings above the players, which mustn't push them away on a phone
 }
 
 function redraw(el, make) { // swap an area's contents without losing keyboard focus or the place you scrolled to
@@ -365,7 +368,7 @@ function lobbyRoom() {
   const set = (opts) => net.send({ t: "opts", opts });
   const pic = (places) => h("div.map-pic", {}, preview(size, places));
   const maps = (lob.maps[size] ??= { campus: pic(CAMPUS[size]), shuffle: pic(CAMPUS[size].map((_, i, all) => all[(i * 7 + 3) % all.length])) });
-  const tile = (k, on, label, tip, art, fn) => h("button.tile", { class: k, "data-k": k, "aria-pressed": String(on), disabled: !host, "data-tip": tip, onclick: fn }, art, h("span", {}, label));
+  const tile = (k, on, label, tip, art, fn) => h("button.tile", { class: k, "data-k": k, "aria-pressed": String(on), disabled: !host, "data-tip": tip, "data-tip-touch": tip, onclick: fn }, art, h("span", {}, label));
   const seg = (name, options, value, fn) => {
     const el = h("div.seg", { "aria-label": name });
     new Kit.Segmented(el, { options, value: String(value), onChange: fn });
@@ -441,13 +444,13 @@ function table() {
 
 const STATUS_H = 50; // room for two lines, the same as .status in the stylesheet
 function layout() { // keep the board clear of the panels
-  const high = (el) => el?.offsetHeight || 0, small = narrow(), list = high(ui.players), top = list + (small && high(ui.track) ? high(ui.track) + 6 : 0), dock = high($(".dock-row")) + high(ui.status);
+  const high = (el) => el?.offsetHeight || 0, small = narrow(), flat = sideways(), list = high(ui.players), top = list + (small && high(ui.track) ? high(ui.track) + 6 : 0), dock = high($(".dock-row")) + high(ui.status);
   document.documentElement.style.setProperty("--list-h", list + "px");
   document.documentElement.style.setProperty("--row-h", high($(".dock-row")) + "px");
   document.documentElement.style.setProperty("--players-h", top + "px");
   document.documentElement.style.setProperty("--dock-h", dock + 28 + "px");
-  const rest = high($(".dock-row")) + STATUS_H; // not the status bar's real height: a longer message must never resize the map
-  const pad = small ? { top: 62 + top, right: 4, bottom: rest + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: rest + 22, left: ui.track.hidden ? 56 : 92 };
+  const rest = high($(".dock-row")) + STATUS_H + (small && !flat && !ui.extra.hidden ? high(ui.extra) : 0); // not the status bar's real height: a longer message must never resize the map
+  const pad = flat ? { top: ui.track.hidden ? 6 : 44, right: ui.side.offsetWidth + 16, bottom: rest + 18, left: 52 } : small ? { top: 62 + top, right: 4, bottom: rest + 18, left: 4 } : { top: 6, right: ui.side.offsetWidth + 16, bottom: rest + 22, left: ui.track.hidden ? 56 : 92 };
   if (JSON.stringify(pad) !== JSON.stringify(board.pad)) { board.pad = pad; if (!board.moved) board.fit(false); }
 }
 
@@ -484,9 +487,9 @@ function drawPlayers() {
     const p = g.players[i], s = S.seats[i], c = seatColor(i);
     const stat = (area, name, v, tip, on) => h("span.stat", { class: `${area} ${on ? "on" : v ? "" : "zero"}`, "data-tip": tip }, ico(name), v);
     const rob = g.phase === "steal" && myTurn() && g.victims.includes(i);
-    return h("li.player.panel", { onclick: rob ? () => act("steal", { from: i }) : null, "data-tip": rob ? `Take a card from ${s.name}` : null, "data-k": `seat${i}`, "data-seat": i, class: `${rob ? "pulse rob" : g.phase !== "over" && g.turn !== i && !wait.includes(i) ? "rest" : ""} ${g.turn === i && g.phase !== "over" ? "turn" : ""} ${wait.includes(i) ? "wait" : ""} ${i === me() ? "me" : ""} ${s.on ? "" : "off"} ${i === next ? "next" : ""}`, style: { "--c": c.color, "--ink": c.ink } },
+    return h("li.player.panel", { onclick: rob ? () => act("steal", { from: i }) : null, "data-tip": rob ? `Take a card from ${s.name}` : null, role: rob ? "button" : null, "data-tip-touch": rob ? null : playerTip(i, i === next), "data-k": `seat${i}`, "data-seat": i, class: `${rob ? "pulse rob" : g.phase !== "over" && g.turn !== i && !wait.includes(i) ? "rest" : ""} ${g.turn === i && g.phase !== "over" ? "turn" : ""} ${wait.includes(i) ? "wait" : ""} ${i === me() ? "me" : ""} ${s.on ? "" : "off"} ${i === next ? "next" : ""}`, style: { "--c": c.color, "--ink": c.ink } },
       h("span.pname", { "data-clip": true, title: s.name }, s.name),
-      h("span.face", {}, avatar(i), h("span.points", { "data-tip": pointsTip(i) }, p.points)),
+      h("span.face", { "data-tip": rob ? null : pointsTip(i), "data-tip-tap": !rob }, avatar(i), h("span.points", {}, p.points)),
       mini(`back at-a ${p.handN > handLimit(g, i) ? "over" : ""}`, "cards", p.handN, `${plural(p.handN, g.rivalry ? "card" : "resource card")}${p.handN > handLimit(g, i) ? `\nOver ${handLimit(g, i)}: loses half on a 7` : ""}`),
       g.rivalry ? mini("perk at-b", "cards", p.perksN, plural(p.perksN, "perk card")) : mini("deck at-b", "idcard", p.cardsN, plural(p.cardsN, "BruinCard")),
       g.rivalry && h("span.at-g", { "data-tip": progTip(p) }, progGrid(p)),
@@ -499,12 +502,20 @@ function drawPlayers() {
   }));
 }
 
-// Where someone's points come from.
+// On a touch screen a player is one thing to tap, so this says everything about them at once.
+function playerTip(i, next) {
+  const g = G(), p = g.players[i], s = S.seats[i], limit = handLimit(g, i);
+  return [s.name, pointsTip(i), `Cards in hand\t${p.handN}${p.handN > limit ? `, over ${limit}` : ""}`, g.rivalry ? `Perk cards\t${p.perksN}` : `BruinCards\t${p.cardsN}`,
+    g.rivalry ? guardTip(i) : `Joe Bruins played\t${p.joes}`, `Longest walk\t${p.walk}`, ...(g.rivalry ? PROGRAMS.map((k) => `${PROGRAM[k].name}\tLevel ${p.programs[k]}`) : []),
+    next && (paired(g) && g.phase !== "setup" && !inPair(g) ? "Has a paired turn next" : "Plays next"), p.raised && "Wants to build in the passing period", s.away && "Disconnected, a bot is playing"].filter(Boolean).join("\n");
+}
+
+// How far someone is from winning, and where their points come from.
 function pointsTip(i) {
   const g = G(), p = g.players[i], n = count(g, i), rows = [["Dorms", n.dorm], ["Landmarks", 2 * n.landmark], ["Longest Bruin Walk", g.longest === i ? 2 : 0]];
   if (g.rivalry) rows.push(["Flagships", 2 * PROGRAMS.filter((k) => g.flags[k]?.s === i).length], ["Bear Defender pins", p.pins], ...p.prizes.map((c) => [PRIZE[c].name, 1]), ["Food Truck", g.truck?.s === i ? 1 : 0]);
   else rows.push(["The Den", g.den === i ? 2 : 0], ["Hidden from others", p.honors?.length || 0]);
-  return [plural(p.points, "point"), ...rows.filter(([, v]) => v).map(([k, v]) => `${k}\t${v}`)].join("\n");
+  return [`${p.points} of ${g.opts.points} points to win`, ...rows.filter(([, v]) => v).map(([k, v]) => `${k}\t${v}`)].join("\n");
 }
 
 // Whose turn comes after this one. The opening goes round once and then back.
@@ -556,13 +567,13 @@ function drawRivalry() {
     chase: R.raids ? "No guard beside the Trojan has been on duty since an earlier turn" : "The Trojan stays put until the first game day", locker: count(g, me()).landmark ? "No landmark needs any, or you have three" : "You need a landmark" };
   const tool = (kind) => {
     const cost = free(g, kind) ? null : COST[kind], why = !spots[kind](g, me()).length ? none[kind] : cost && !canAfford(g, me(), kind) ? "Not enough cards" : "", can = usable(g, kind), short = why === "Not enough cards" && myTurn() && g.phase === "main" && !g.freeWalks;
-    return h("button.build", { "data-k": kind, class: can ? "can" : "", disabled: !can && !short, "aria-label": TOOL_NAME[kind],
+    return h("button.build", { "data-k": kind, class: can ? "can" : "", disabled: !can && !short, "aria-label": TOOL_NAME[kind], "data-tip-first": short ? "" : null,
       "data-tip": `${TOOL_NAME[kind]}\n${cost ? `${costRows(cost)}\n` : ""}${TOOL_TIP[kind]}${short ? `\n${askFor(cost)}` : why ? `\n${why}` : ""}`,
       onclick: () => { menu = null; if (short) { drawRivalry(); openTrade({ want: missing(cost) }); } else setMode(kind); } }, art(kind), cost && costDots(cost));
   };
   const program = (k) => {
     const x = PROGRAM[k], l = p.programs[k], can = growable(g, p, k), cost = { [PAYS[k]]: programCost(g, me(), k) }, blocked = l < LEVELS && programBlocked(g, me(), k), short = !blocked && l < LEVELS && !can && myTurn() && g.phase === "main" && !g.freeWalks, holder = g.flags[k];
-    return h("button.build", { "data-k": k, class: `prog ${k} ${can ? "can" : ""}`, disabled: !can && !short, "aria-label": `${x.name}, level ${l}`,
+    return h("button.build", { "data-k": k, class: `prog ${k} ${can ? "can" : ""}`, disabled: !can && !short, "aria-label": `${x.name}, level ${l}`, "data-tip-first": short ? "" : can ? `Tap again to grow it to level ${l + 1}` : null,
       "data-tip": `${x.name}\t${l} of ${LEVELS}\n${l < LEVELS ? `Next: ${x.levels[l]}\n${costRows(cost)}\n` : ""}${l < LEVELS ? `Perk cards when the red die is\t${l + 2} or less\n` : ""}Level 3\t${x.third}\nLevel 4\t${holder ? `Flagship: ${S.seats[holder.s].name}${g.players[holder.s].programs[k] < 5 ? ", until someone else reaches 5" : ", for good"}` : "First one there gets a flagship"}${blocked ? `\n${blocked}` : short ? `\n${askFor(cost)}` : ""}`,
       onclick: () => { menu = null; if (short) { drawRivalry(); openTrade({ want: missing(cost) }); } else act("program", { name: k }); drawRivalry(); } },
       ico(x.icon), l < LEVELS && h("b.left", {}, ico(RESOURCE[PAYS[k]].icon), cost[PAYS[k]]), h("span.levels", {}, Array.from({ length: LEVELS }, (_, i) => h("i", { class: i < l ? "on" : "" }))));
@@ -676,8 +687,9 @@ function drawTip() {
   if (!tip || ui.tipAt === step) { if (!tip) ui.tipAt = null; return; }
   ui.tipAt = step;
   const [pic, title, text] = tip;
+  ui.tip.classList.toggle("on-map", ["dorm", "walk", "robber"].includes(step)); // these need the map, so on a phone they cover the hand instead
   ui.tip.replaceChildren(pieceArt[pic] ? art(pic, seatColor(me()).color) : h("span.art-piece", {}, ico(pic)),
-    h("div", {}, h("b", {}, title), h("p", {}, rich(text, { pieces: true }))),
+    h("div", {}, h("b", {}, title), h("p", {}, rich(step === "main" && matchMedia("(pointer: coarse)").matches ? `${text} Hold any button to see what it does.` : text, { pieces: true }))),
     h("button.build.can.lesson-ok", { title: "Got it", onclick: () => { store.setOpt("tipsSeen", [...new Set([...store.opt("tipsSeen", []), step])]); drawTip(); } }, ico("check")));
   Kit.init(ui.tip);
 }
@@ -733,6 +745,7 @@ function drawHand() {
       const n = p.perks.filter((x) => x === c).length, x = PERK[c], why = usablePerk(g, c) ? "" : perkWhy(g, c);
       return card(`perk ${why ? "idle" : "ok"}`, x.icon, n, { "data-k": `perk-${c}`, "aria-label": x.name, "data-tip": `${x.name}\n${x.what}${why ? `\n${why}` : ""}`, onclick: () => perkDialog(c, why) });
     }));
+  ui.hand.classList.toggle("many", ui.hand.childElementCount > 8); ui.hand.classList.toggle("rows", ui.hand.childElementCount > 12); // phones pack these closer, then use two rows
   ui.hand.classList.toggle("heavy", total(p.hand) > handLimit(g, me()));
   ui.counts = { ...p.hand };
 }
@@ -761,7 +774,7 @@ function drawActions() {
     const why = !left ? "None left" : !room ? "Nowhere to put one yet" : !pay ? "Not enough cards" : "";
     const short = why === "Not enough cards" && build && g.phase === "main";
     const tip = `${on ? "Cancel (Esc)" : `${p.name} (${key})`}\n${costRows(cost)}\n${p.worth ? `Worth\t${p.worth}\n` : ""}Left\t${left}${why && build && !short ? `\n${why}` : ""}${short ? `\n${askFor(cost)}` : ""}`;
-    return h("button.build", { "data-kind": kind, class: on || (build && !why && !g.freeWalks) ? "can" : "", "aria-pressed": String(on), "aria-label": p.name, "data-tip": tip, disabled: !build || !!g.freeWalks || (!!why && !short), onclick: () => (short ? openTrade({ want: missing(cost) }) : buy ? act("buy") : setMode(on ? null : kind)) },
+    return h("button.build", { "data-kind": kind, class: on || (build && !why && !g.freeWalks) ? "can" : "", "aria-pressed": String(on), "aria-label": p.name, "data-tip": tip, "data-tip-first": short ? "" : null, disabled: !build || !!g.freeWalks || (!!why && !short), onclick: () => (short ? openTrade({ want: missing(cost) }) : buy ? act("buy") : setMode(on ? null : kind)) },
       on ? ico("x") : buy ? ico("idcard") : art(kind, color), !on && h("b.left", {}, left), costDots(cost));
   };
   const last = (name, title, type, cls, more) => h("button.build.go", { class: cls, title, "aria-label": title.replace(/ \(.*|\n.*/s, ""), onclick: () => { if (!type) return over(); if (type !== "end") act(type, more?.send); else if (performance.now() - ui.phaseAt > 500) endTurn(); }, disabled: more?.off, "aria-pressed": more?.on }, ico(name));
@@ -1173,7 +1186,7 @@ function events() {
   if (stick || first) ui.feed.scrollTop = ui.feed.scrollHeight;
 }
 
-const narrow = () => innerWidth < 720; // the stacked phone layout, same width as in style.css
+const sideways = () => innerWidth >= 720 && innerHeight <= 520, narrow = () => innerWidth < 720 || sideways(); // the phone layouts, same sizes as in style.css
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // The log tells what happened. On a phone it is folded away, so there a short message says it instead.

@@ -211,7 +211,11 @@
   /* ---------- tooltips ----------
      Anything with title or data-tip. title moves to data-tip on first hover, so code can keep setting
      title. A trailing key in brackets, "Undo (⌘Z)", shows as a key cap. "a\tb" lines show as rows.
-     data-clip: only when the text is cut off. data-tip-side: top, bottom or left. Not on touch.     */
+     data-clip: only when the text is cut off. data-tip-side: top, bottom or left.
+     On a touch screen (Westwood): a tap shows the tip of anything that isn't a working button, disabled
+     buttons too, and holding a working button shows its tip without pressing it. data-tip-touch holds a
+     longer text for touch. data-tip-first="Tap again to ..." makes a button explain itself before it acts.
+     data-tip-mouse keeps a tip off touch screens. */
   const KEY = /\s*\(([^()]{1,12})\)$/;
   const isKey = (k) => k.length <= 3 || /^(Esc|Enter|Space|Home|End|Tab|Shift|Ctrl|Alt|⌘|⇧|⌥)/.test(k);
   // title moves to data-tip (no browser bubble), and an icon-only control gets it as its name, without the key
@@ -229,7 +233,7 @@
     const tip = el("div", { className: "tip", id: "kit-tip", hidden: true });
     tip.setAttribute("role", "tooltip");
     document.body.append(tip);
-    let target = null, showT = 0, hideT = 0, lastHide = 0;
+    let target = null, showT = 0, hideT = 0, lastHide = 0, shownAt = 0, last = null;
     const find = (node) => {
       const n = node?.closest?.("[title], [data-tip]");
       if (!n || !textOf(n)) return null;
@@ -237,8 +241,10 @@
       return n;
     };
     const say = (t) => window.Kit.tipPart?.(t) || el("span", { textContent: t }); // Westwood: an app can draw part of a tooltip itself
-    function render(text) {
+    function render(text, touch) {
       tip.replaceChildren();
+      tip.classList.toggle("touch", !!touch);
+      if (touch) text = text.split("\n").map((l, i) => { const m = !i && l.match(KEY); return m && isKey(m[1]) ? l.replace(KEY, "") : l; }).join("\n"); // no keyboard, no key caps
       if (text.includes("\n")) {
         text.split("\n").forEach((line, i) => {
           const m = !i && line.match(KEY), key = m && isKey(m[1]), cells = (key ? line.replace(KEY, "") : line).split("\t").map(say); // the first line is the title, so its key is a key cap too
@@ -262,19 +268,19 @@
       tip.style.left = `${Math.round(Math.max(6, Math.min(innerWidth - t.width - 6, x)))}px`;
       tip.style.top = `${Math.round(Math.max(6, Math.min(innerHeight - t.height - 6, y)))}px`;
     }
-    function show(n) {
+    function show(n, touch) {
       if (!n.isConnected) return;
-      render(n.dataset.tip);
+      render(touch ? [n.dataset.tipTouch || n.dataset.tip, n.dataset.tipFirst].filter(Boolean).join("\n") : n.dataset.tip, touch);
       (document.fullscreenElement || document.body).append(tip); // or it vanishes in fullscreen
       tip.hidden = false; tip.classList.remove("on");
       place(n);
       void tip.offsetWidth; tip.classList.add("on");
-      target = n; n.setAttribute("aria-describedby", tip.id);
+      target = n; shownAt = performance.now(); n.setAttribute("aria-describedby", tip.id);
     }
     function hide(now = false) {
       clearTimeout(showT); clearTimeout(hideT);
       if (!target) return;
-      const done = () => { tip.classList.remove("on"); tip.hidden = true; target?.removeAttribute("aria-describedby"); target = null; lastHide = performance.now(); };
+      const done = () => { last = target; tip.classList.remove("on"); tip.hidden = true; target?.removeAttribute("aria-describedby"); target = null; lastHide = performance.now(); };
       if (now) done(); else hideT = setTimeout(done, 90); // linger briefly
     }
     document.addEventListener("pointerover", (e) => {
@@ -288,11 +294,45 @@
       showT = setTimeout(() => show(n), warm ? 0 : 450);
     });
     document.addEventListener("pointerout", (e) => {
+      if (e.pointerType === "touch") return; // lifting the finger counts as leaving, and a held tip has to outlast it
       if (target && !target.contains(e.relatedTarget)) hide();
       else if (!target && !find(e.relatedTarget)) clearTimeout(showT);
     });
     for (const ev of ["pointerdown", "wheel", "keydown"]) document.addEventListener(ev, () => hide(true), true);
-    document.addEventListener("scroll", () => hide(true), true);
+    /* touch */
+    let tap = null, holdT = 0, held = false, swallow = false, touched = 0;
+    const LIVE = "button:not(:disabled), a[href], input, select, textarea, label, [role=radio], [role=button]";
+    const near = (x, y, t) => { const at = document.elementFromPoint(x, y) || t, n = at?.closest?.("[data-tip-touch]") || find(at), live = at?.closest?.(LIVE); return { n: n && "tipMouse" in n.dataset ? null : n, live }; };
+    document.addEventListener("touchstart", (e) => {
+      clearTimeout(holdT); held = swallow = false; touched = performance.now();
+      if (e.touches.length > 1) { tap = null; return; }
+      const { clientX: x, clientY: y } = e.touches[0], { n, live } = near(x, y, e.target);
+      const again = n && ((target === n) || (last === n && performance.now() - lastHide < 80)); // the press itself has just put it away
+      tap = { x, y, n, live, again };
+      if (target) hide(true);
+      if (n && live) holdT = setTimeout(() => { if (tap) { held = swallow = true; show(n, true); } }, 420);
+    }, { capture: true, passive: true });
+    document.addEventListener("touchmove", (e) => {
+      const t = e.touches[0];
+      if (tap && !held && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10) { tap = null; clearTimeout(holdT); }
+    }, { capture: true, passive: true });
+    document.addEventListener("touchcancel", () => { tap = null; clearTimeout(holdT); }, true);
+    document.addEventListener("touchend", () => {
+      clearTimeout(holdT); touched = performance.now();
+      const t = tap; tap = null;
+      if (!t?.n || held) return;
+      const first = t.live === t.n && "tipFirst" in t.n.dataset;
+      if (first) { if (!t.again) { swallow = true; show(t.n, true); } return; }
+      if (!t.again && (!t.live || (t.live === t.n && "tipTouch" in t.n.dataset))) show(t.n, true);
+    }, { capture: true, passive: true });
+    document.addEventListener("click", (e) => {
+      if (swallow) { swallow = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (performance.now() - touched < 900) return;
+      const n = e.target.closest?.("[data-tip-tap]"); // a mouse click shows these at once
+      if (n && find(e.target) === n) { hide(true); show(n); }
+    }, true);
+    document.addEventListener("contextmenu", (e) => { if (held || (tap?.n && performance.now() - touched < 1500)) e.preventDefault(); });
+    document.addEventListener("scroll", () => { if (!tip.classList.contains("touch") || performance.now() - shownAt > 400) hide(true); }, true); // a tap may redraw a list and put its scroll back
     addEventListener("blur", () => hide(true));
     document.addEventListener("focusin", (e) => {
       if (!e.target.matches?.(":focus-visible")) return;

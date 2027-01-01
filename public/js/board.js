@@ -17,16 +17,16 @@ const s = (tag, attrs = {}, html) => {
 };
 const load = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 let photos;
-const MIRROR = 2000; // photo pixels of reflected surroundings past each edge, so panning never reaches a blank edge
+const MIRROR = { x: 7200, y: 3750 }; // photo pixels of reflected surroundings past each edge. A wide, short screen zooms far out, and mustn't see where they end
 
 // The campus surroundings, continued by reflection. A third of the size is enough, and stretching it back up is what makes it soft.
 function backdrop(wide) {
-  const c = document.createElement("canvas"), w = wide.naturalWidth / 3, h = wide.naturalHeight / 3, m = (MIRROR * w) / AERIAL.w;
+  const c = document.createElement("canvas"), w = wide.naturalWidth / 3, h = wide.naturalHeight / 3, mx = (MIRROR.x * w) / AERIAL.w, my = (MIRROR.y * w) / AERIAL.w;
   c.className = "backdrop";
-  c.width = w + 2 * m; c.height = h + 2 * m;
+  c.width = w + 2 * mx; c.height = h + 2 * my;
   const x = c.getContext("2d");
-  for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) {
-    x.setTransform(i ? -1 : 1, 0, 0, j ? -1 : 1, m + (i === 1 ? 2 * w : 0), m + (j === 1 ? 2 * h : 0));
+  for (const i of [-2, -1, 0, 1, 2]) for (const j of [-1, 0, 1]) {
+    x.setTransform(i % 2 ? -1 : 1, 0, 0, j ? -1 : 1, mx + (i % 2 ? i + 1 : i) * w, my + (j === 1 ? 2 * h : 0)); // every other copy is flipped
     x.drawImage(wide, 0, 0, w, h);
   }
   x.setTransform(1, 0, 0, 1, 0, 0);
@@ -70,6 +70,7 @@ export const pieceArt = {
     <path d="M0 13C-7 10-10 5-10-1v-8L0-13l10 4v8C10 5 7 10 0 13Z" fill="${on ? "#fff" : "#2b3442"}" fill-opacity=".94"/>${on
     ? `<g fill="${EDGE}"><circle cx="-5" cy="-3" r="2.300"/><circle cx="0" cy="-5.500" r="2.300"/><circle cx="5" cy="-3" r="2.300"/><path d="M0-1c3 0 5 3 5 5s-2 2.500-5 2.500S-5 6-5 4s2-5 5-5Z"/></g>`
     : `<path d="M-6-3h5l-5 6h5M2-7h4l-4 5h4" fill="none" stroke="#cfd8e4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`}${rank > 1 ? star(rank > 2 ? 6 : 13, 12) : ""}${rank > 2 ? star(17, 12) : ""}`,
+  asleep: (c) => pieceArt.guard(c, 1, false), // off duty
   senior: (c) => pieceArt.guard(c, 2),
   captain: (c) => pieceArt.guard(c, 3),
   promote: (c) => pieceArt.guard(c, 2),
@@ -125,8 +126,8 @@ export class Board {
     this.box = { x: Math.min(...xs), y: Math.min(...ys), w: 2 * Math.max(...xs), h: 2 * Math.max(...ys) };
 
     this.inner.replaceChildren();
-    const back = backdrop(wide), m = MIRROR * k;
-    Object.assign(back.style, { left: -cx * k - m + "px", top: -cy * k - m + "px", width: AERIAL.w * k + 2 * m + "px", height: AERIAL.h * k + 2 * m + "px" });
+    const back = backdrop(wide), mx = MIRROR.x * k, my = MIRROR.y * k;
+    Object.assign(back.style, { left: -cx * k - mx + "px", top: -cy * k - my + "px", width: AERIAL.w * k + 2 * mx + "px", height: AERIAL.h * k + 2 * my + "px" });
     this.inner.append(back, this.ground(g, core, { unit, cx, cy }), (this.svg = s("svg", { class: "layer" })));
     this.svg.append(
       (this.gPorts = s("g")), (this.gHexes = s("g")), (this.gWalks = s("g", {}, "<g></g><g></g>")), (this.gBuild = s("g")), (this.gGuards = s("g")), (this.gTruck = s("g", { class: "truck" })),
@@ -339,7 +340,7 @@ export class Board {
       if (kind === "hex") continue;
       for (const id of ids) {
         const { x, y, line } = this.spotAt(kind, id);
-        const el = s("g", { class: `spot at-${kind}` }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "promote", "duty", "send", "chase", "locker", "drill", "lose", "pull", "flag"].includes(kind) ? 30 : 15}"/>`);
+        const el = s("g", { class: `spot at-${kind}`, "data-tip-mouse": "" }, `${line ? `<line class="reach" ${line}/>` : ""}<circle class="reach" cx="${x}" cy="${y}" r="27"/><circle class="mark" cx="${x}" cy="${y}" r="${["landmark", "victim", "promote", "duty", "send", "chase", "locker", "drill", "lose", "pull", "flag"].includes(kind) ? 30 : 15}"/>`);
         if (kind === "dorm" && this.tips[id]) el.dataset.tip = this.tips[id];
         el.addEventListener("click", () => { if (!this.dragged) this.pick(kind, id); });
         this.spotEls[kind + id] = el;

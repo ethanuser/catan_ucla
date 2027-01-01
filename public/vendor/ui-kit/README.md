@@ -88,7 +88,7 @@ Set the default hue without CSS by putting `data-hue="205"` on `<html>`; a saved
 | Piece | Markup or call |
 |---|---|
 | Icons | Lucide (lucide.dev, ISC), 24px strokes. `<i data-icon="sun"></i>` or `Kit.icon("sun")`. Kit names stay as they were (`settings` is Lucide's sliders-vertical, `external` is external-link). Add app icons with `Object.assign(Kit.ICONS, { name: '<path d="..."/>' })` before the DOM loads, or call `Kit.hydrateIcons()` after |
-| Tooltips | any `title` or `data-tip`. `"Undo (⌘Z)"` shows a key cap, `"Due\t12\nNew\t30"` shows rows, `data-clip` shows only when text is cut off, `data-tip-side="top"` forces a side. Not shown on touch |
+| Tooltips | any `title` or `data-tip`. `"Undo (⌘Z)"` shows a key cap, `"Due\t12\nNew\t30"` shows rows, `data-clip` shows only when text is cut off, `data-tip-side="top"` forces a side. On touch (Westwood): a tap shows it, holding a working button shows it without pressing |
 | Buttons | `.btn`, `.btn.primary`, `.btn.ghost`, `.btn.danger`; `Kit.busy(btn, true)`, `Kit.confirm(btn, "Saved")` |
 | Icon buttons | `.icon-btn` (36px), `.icon-btn.sm`, `aria-pressed="true"` for on; group in `.toolbar` with `.sep`. `data-boop` springs the icon on hover (pose set by `--boop`) |
 | Theme toggle | `<button class="icon-btn" data-theme-toggle data-key="D"></button>`. The kit fills in the morphing sun/moon, the tooltip ("Switch to dark (D)") and the click. Follows the system until used, then flips light and dark with a crossfade and a sound |

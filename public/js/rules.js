@@ -15,7 +15,8 @@ const why = (t, demo) => h("span.why", {}, say(t), demo && showMe(demo));
 const para = (t) => h("p", {}, say(t));
 const part = (t) => h("h3.part", {}, t);
 const pair = (from, pic, to, text, demo) => h("li", {}, h("span.from", {}, from), h("span.to", {}, typeof pic === "string" ? ico(pic) : pic, h("b", {}, to.split("*").map((x, i) => (i % 2 ? h("dfn", {}, x) : x)))), text && why(text, demo)); // its picture is already in front
-const cost = (k, text, demo) => h("li", {}, h("span.to", {}, k === "card" ? chip("deck", "idcard") : art(k), h("dfn", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => h("span", { "data-tip": RESOURCE[r].name }, resChip(r))))), why(text, demo));
+// A new guard is shown the way it arrives: off duty.
+const cost = (k, text, demo) => h("li", {}, h("span.to", {}, k === "card" ? chip("deck", "idcard") : art(k === "guard" ? "asleep" : k), h("dfn", {}, PIECE[k].name)), h("span.cardsrow", {}, Object.entries(COST[k]).flatMap(([r, n]) => Array.from({ length: n }, () => h("span", { "data-tip": RESOURCE[r].name }, resChip(r))))), why(text, demo));
 
 // The names page: the card you know, then the card that does its job here.
 const face = (cls, name, label) => h("span.swap-card", {}, h("i.big-card", { class: cls, "aria-hidden": "true", html: icon(name) }), h("b", {}, label));
@@ -129,8 +130,8 @@ export const PAGE = {
       pair("Half of its sides", art("trojan"), "The rivals take a step", `They come down the track at the edge of the table. After ${STEPS} steps they arrive, and that is *game day*`),
       pair("The other half", h("span.cardsrow", {}, Object.entries(PROGRAM).map(([k, p]) => chip(`program-chip ${k}`, p.icon))), "A program", "Some players draw a perk card. Part 9 says who")),
     part("New things to build"),
-    h("ul.costs", {}, cost("guard", "Goes on an empty corner beside one of your walks. Nobody else can build there or get past it. A new guard is off duty, and doesn't count yet"),
-      cost("duty", "Puts a guard on duty, so that it counts as 1 on game day"),
+    h("ul.costs", {}, cost("guard", "Goes on an empty corner beside one of your walks. Nobody else can build there or get past it. A new guard is off duty, with a dark shield, and doesn't count yet"),
+      cost("duty", "Puts a guard on duty. Its shield turns white, and it counts as 1 on game day"),
       cost("promote", "One rank up, once a turn for each guard. A guard becomes a *Senior guard*, who counts as 2, and then a *Captain*, who counts as 3. Captains have to be unlocked first, with Academics", "guard"),
       cost("locker", "Go in a landmark. Each lets you hold 2 more cards before a 7 makes you give up half")),
     para("You can have two guards of each rank, and lockers in three landmarks."),

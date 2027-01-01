@@ -36,6 +36,7 @@ const cards = new Map([
 ]);
 const pieces = new Map(["walk", "dorm", "landmark", "guard"].flatMap((k) => [k, k + "s"].map((w) => [w, () => art(k)])));
 for (const [w, k] of [["senior guard", "senior"], ["captain", "captain"], ["flagship", "flagship"], ["lockers", "locker"]]) for (const x of [w, w + "s", w[0].toUpperCase() + w.slice(1)]) pieces.set(x, () => art(k));
+pieces.set("off duty", () => art("asleep"));
 const named = new Map([...["walk", "dorm", "landmark", "guard", "locker"].map((k) => [PIECE[k].name, () => art(k)]), ["Senior guard", () => art("senior")], ["Captain", () => art("captain")], ["Flagship", () => art("flagship")]]);
 
 const finder = (map) => new RegExp(`\\b(${[...map.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
